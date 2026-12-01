@@ -10,7 +10,7 @@ services:
   #   non montato nel container dell'agente (impossibile da auto-approvare)
   # ============================================================================
   opensnitch-ui:
-    image: agent-box-ui:local
+    image: ${AGENT_BOX_IMAGE_PREFIX:-}agent-box-ui:${AGENT_BOX_IMAGE_TAG:-local}
     build:
       context: ./ui
       args:
@@ -45,6 +45,7 @@ services:
       - OPENSNITCH_SHOW_MAIN_WINDOW=${OPENSNITCH_SHOW_MAIN_WINDOW:-1}
       - AGENT_AUDIO=${AGENT_AUDIO:-1}
       - AGENT_MIC=${AGENT_MIC:-0}
+      - AGENT_CLIPBOARD=${AGENT_CLIPBOARD:-1}
     volumes:
       - ./opensnitch/socket:/run/opensnitch:rw
       - ./opensnitch/ui-config:/home/snitch/.config/opensnitch:rw
@@ -69,7 +70,7 @@ services:
   #   il traffico si blocca completamente (nessun --queue-bypass)
   # ============================================================================
   firewall:
-    image: agent-box-firewall:local
+    image: ${AGENT_BOX_IMAGE_PREFIX:-}agent-box-firewall:${AGENT_BOX_IMAGE_TAG:-local}
     build:
       context: ./firewall
     container_name: agent-box-firewall
@@ -123,7 +124,7 @@ services:
   # - Condivide il network namespace del container firewall (nessun bypass possibile)
   # ============================================================================
   agent:
-    image: agent-box-agent:local
+    image: ${AGENT_BOX_IMAGE_PREFIX:-}agent-box-agent:${AGENT_BOX_IMAGE_TAG:-local}
     build:
       context: ./agent
       args:

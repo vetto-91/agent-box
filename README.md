@@ -44,6 +44,12 @@ Non è necessario configurare manualmente `PUID`, `PGID`, `WAYLAND_DISPLAY` o `X
 cd ~/agent-box
 chmod +x agent-box.sh
 
+# Verifica dipendenze sull'host GNU/Linux (Debian/Ubuntu, Fedora, Arch, openSUSE, Alpine):
+./agent-box.sh check-deps
+
+# Scarica le immagini precompilate da GitHub Container Registry (oppure compila in locale con ./agent-box.sh build):
+./agent-box.sh pull
+
 # Verifica la connessione tra opensnitchd e opensnitch-ui e fa apparire un popup di prova:
 ./agent-box.sh test-popup
 ```

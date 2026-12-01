@@ -38,6 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nodejs \
     npm \
     xauth \
+    xclip \
     libx11-6 \
     libx11-xcb1 \
     libxext6 \

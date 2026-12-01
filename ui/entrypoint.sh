@@ -116,6 +116,7 @@ if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ] && command -v Xephyr >/dev/null 2>&1; 
             export AGENT_XEPHYR_DISPLAY="${XEPHYR_DISPLAY}"
             export AGENT_SCREEN_SIZE="${XEPHYR_SCREEN}"
             export AGENT_FULLSCREEN="${XEPHYR_FS}"
+            export AGENT_CLIPBOARD="${AGENT_CLIPBOARD:-1}"
             FIRST_START=1
             while true; do
                 if [ "${FIRST_START}" -eq 1 ] || [ -f /run/agent-audio/start-xephyr ]; then

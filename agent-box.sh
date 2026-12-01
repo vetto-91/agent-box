@@ -16,6 +16,7 @@ CLI_SCREEN_SIZE=""
 CLI_FULLSCREEN=""
 CLI_AUDIO=""
 CLI_MIC=""
+CLI_CLIPBOARD=""
 CLI_FW_PROFILE=""
 
 print_usage() {
@@ -23,7 +24,7 @@ print_usage() {
 Utilizzo: $0 [OPZIONI] <COMANDO> [cartella_progetto] [argomenti...]
 
 Comandi CLI:
-  build, shell, exec, apt, fw-profile, test-popup, test-isolation, logs, stop
+  check-deps (doctor), pull, build, shell, exec, apt, fw-profile, test-popup, test-isolation, logs, stop
   claude, chatgpt (codex), grok, agy, pi, gemini, opencode, aider, hermes
 
 Comandi GUI / Desktop:
@@ -38,18 +39,205 @@ Opzioni:
   --gpu <auto|all|igpu|nvidia|none>     Accesso iGPU/GPU (default: auto)
   --display <auto|isolated|wayland|x11-unsafe|none>
                                         Modalità display grafico (default: auto -> Xephyr :99 isolato)
-  --screen <WxH>                        Risoluzione monitor virtuale Xephyr (es. 1920x1080, default: 1600x900)
+  --screen <WxH>                        Risoluzione monitor virtuale Xephyr (es. 1920x1080, default: auto)
   --fullscreen                          Avvia il monitor virtuale Xephyr a schermo intero
   --no-gui                              Equivale a --display none
   --audio <on|off|1|0>                  Abilita/disabilita uscita audio (default: on)
   --no-audio                            Disabilita completamente audio e microfono
   --mic [on|off|1|0]                    Abilita il microfono nel container (default: disabilitato)
   --no-mic                              Forza il microfono disabilitato (default)
+  --clipboard [on|off|1|0]              Abilita/disabilita clipboard bidirezionale host <-> Docker (default: on)
+  --no-clipboard                        Disabilita la sincronizzazione clipboard host <-> Docker
   --fw-profile <profilo>                Importa/attiva un profilo regole OpenSnitch da ./opensnitch-profiles:
                                           interattivo | disabilitato | solo-lan | solo-lan-ia |
                                           solo-internet | solo-provider-ia | solo-443-ipv4
   -h, --help                            Mostra questo messaggio
 EOF
+}
+
+detect_linux_distro_family() {
+    local id="" id_like="" pretty="GNU/Linux"
+    if [ -r /etc/os-release ]; then
+        # shellcheck disable=SC1091
+        . /etc/os-release
+        id="${ID:-}"
+        id_like="${ID_LIKE:-}"
+        pretty="${PRETTY_NAME:-${NAME:-GNU/Linux}}"
+    fi
+    local combined=" ${id} ${id_like} "
+    local family="unknown"
+    case "${combined}" in
+        *" ubuntu "*|*" debian "*|*" linuxmint "*|*" pop "*|*" kali "*)
+            family="debian"
+            ;;
+        *" fedora "*|*" rhel "*|*" centos "*|*" rocky "*|*" almalinux "*)
+            family="fedora"
+            ;;
+        *" arch "*|*" manjaro "*|*" endeavouros "*|*" cachyos "*|*" garuda "*)
+            family="arch"
+            ;;
+        *" opensuse "*|*" suse "*|*" sles "*)
+            family="suse"
+            ;;
+        *" alpine "*)
+            family="alpine"
+            ;;
+    esac
+    printf '%s|%s\n' "${family}" "${pretty}"
+}
+
+pkg_install_hint() {
+    local family="$1"
+    local dep="$2"
+    case "${family}:${dep}" in
+        debian:docker)  printf 'sudo apt update && sudo apt install -y docker.io docker-compose-v2' ;;
+        fedora:docker)  printf 'sudo dnf install -y docker docker-compose-plugin && sudo systemctl enable --now docker' ;;
+        arch:docker)    printf 'sudo pacman -S --needed docker docker-compose && sudo systemctl enable --now docker' ;;
+        suse:docker)    printf 'sudo zypper install -y docker docker-compose && sudo systemctl enable --now docker' ;;
+        alpine:docker)  printf 'sudo apk add docker docker-cli-compose && sudo rc-update add docker default && sudo service docker start' ;;
+        *:docker)       printf 'Installa Docker Engine + Docker Compose v2 dalla documentazione della tua distro' ;;
+
+        debian:x11)     printf 'sudo apt install -y xauth x11-xserver-utils x11-utils' ;;
+        fedora:x11)     printf 'sudo dnf install -y xorg-x11-xauth xrandr xdpyinfo' ;;
+        arch:x11)       printf 'sudo pacman -S --needed xorg-xauth xorg-xrandr xorg-xdpyinfo' ;;
+        suse:x11)       printf 'sudo zypper install -y xauth xrandr xdpyinfo' ;;
+        alpine:x11)     printf 'sudo apk add xauth xrandr xdpyinfo' ;;
+        *:x11)          printf 'Installa xauth, xrandr e xdpyinfo' ;;
+
+        debian:git)     printf 'sudo apt install -y git curl' ;;
+        fedora:git)     printf 'sudo dnf install -y git curl' ;;
+        arch:git)       printf 'sudo pacman -S --needed git curl' ;;
+        suse:git)       printf 'sudo zypper install -y git curl' ;;
+        alpine:git)     printf 'sudo apk add git curl' ;;
+        *:git)          printf 'Installa git e curl' ;;
+
+        debian:nvidia)  printf 'sudo apt install -y nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker' ;;
+        fedora:nvidia)  printf 'sudo dnf install -y nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker' ;;
+        arch:nvidia)    printf 'sudo pacman -S --needed nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker' ;;
+        suse:nvidia)    printf 'sudo zypper install -y nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker' ;;
+        *:nvidia)       printf 'Installa nvidia-container-toolkit e configura il runtime Docker' ;;
+    esac
+}
+
+check_host_dependencies() {
+    local info family pretty
+    info="$(detect_linux_distro_family)"
+    family="${info%%|*}"
+    pretty="${info#*|}"
+
+    local missing_req=0
+    local missing_opt=0
+
+    echo "=================================================================="
+    echo " 🩺 CONTROLLO DIPENDENZE HOST GNU/LINUX"
+    echo "=================================================================="
+    echo " Sistema rilevato : ${pretty} (famiglia: ${family})"
+    echo " Kernel           : $(uname -sr)"
+    echo " Sessione grafica : ${XDG_SESSION_TYPE:-n/d} (DISPLAY=${DISPLAY:-n/d}, WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-n/d})"
+    echo "------------------------------------------------------------------"
+
+    # 1. Docker Engine (obbligatorio)
+    if command -v docker >/dev/null 2>&1; then
+        echo " [OK]   docker ($(docker --version 2>/dev/null || echo presente))"
+        if docker info >/dev/null 2>&1; then
+            echo " [OK]   Docker daemon raggiungibile dall'utente corrente ($(id -un))"
+        else
+            echo " [FAIL] Docker daemon non avviato o permessi mancanti per $(id -un)"
+            echo "        → Avvia Docker e aggiungi l'utente al gruppo docker:"
+            echo "          sudo systemctl enable --now docker && sudo usermod -aG docker $(id -un) && newgrp docker"
+            missing_req=$((missing_req + 1))
+        fi
+    else
+        echo " [FAIL] docker non trovato (obbligatorio)"
+        echo "        → $(pkg_install_hint "${family}" docker)"
+        missing_req=$((missing_req + 1))
+    fi
+
+    # 2. Docker Compose v2 (obbligatorio)
+    if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+        echo " [OK]   docker compose ($(docker compose version --short 2>/dev/null || echo v2))"
+    else
+        echo " [FAIL] docker compose (plugin v2) non trovato (obbligatorio)"
+        echo "        → $(pkg_install_hint "${family}" docker)"
+        missing_req=$((missing_req + 1))
+    fi
+
+    # 3. Moduli kernel firewall Fail-Closed (NFQUEUE / iptables)
+    local has_nfq=0
+    if grep -qE '^(nfnetlink_queue|xt_NFQUEUE)\b' /proc/modules 2>/dev/null || \
+       [ -e /proc/net/netfilter/nfnetlink_queue ] || \
+       modinfo nfnetlink_queue >/dev/null 2>&1; then
+        has_nfq=1
+    fi
+    if [ "${has_nfq}" -eq 1 ]; then
+        echo " [OK]   Supporto kernel NFQUEUE (nfnetlink_queue / xt_NFQUEUE)"
+    else
+        echo " [WARN] Modulo kernel nfnetlink_queue/xt_NFQUEUE non rilevato (richiesto da OpenSnitch)"
+        echo "        → Prova: sudo modprobe nfnetlink_queue xt_NFQUEUE"
+        missing_opt=$((missing_opt + 1))
+    fi
+
+    # 4. Strumenti X11/XWayland opzionali sull'host (xauth, xrandr, xdpyinfo)
+    local missing_x11=()
+    for bin in xauth xrandr xdpyinfo; do
+        command -v "${bin}" >/dev/null 2>&1 || missing_x11+=("${bin}")
+    done
+    if [ "${#missing_x11[@]}" -eq 0 ]; then
+        echo " [OK]   Utility X11/XWayland host (xauth, xrandr, xdpyinfo)"
+    else
+        echo " [WARN] Utility X11/XWayland mancanti sull'host: ${missing_x11[*]} (raccomandate per GUI/risoluzione auto)"
+        echo "        → $(pkg_install_hint "${family}" x11)"
+        missing_opt=$((missing_opt + 1))
+    fi
+
+    # 5. git & curl (opzionali)
+    local missing_cli=()
+    for bin in git curl; do
+        command -v "${bin}" >/dev/null 2>&1 || missing_cli+=("${bin}")
+    done
+    if [ "${#missing_cli[@]}" -eq 0 ]; then
+        echo " [OK]   git e curl presenti"
+    else
+        echo " [WARN] Strumenti CLI mancanti: ${missing_cli[*]}"
+        echo "        → $(pkg_install_hint "${family}" git)"
+        missing_opt=$((missing_opt + 1))
+    fi
+
+    # 6. GPU NVIDIA (solo se rilevata hardware NVIDIA)
+    if [ -e /dev/nvidia0 ] || command -v nvidia-smi >/dev/null 2>&1; then
+        if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+            echo " [OK]   Driver NVIDIA attivo ($(nvidia-smi -L 2>/dev/null | head -n 1))"
+        else
+            echo " [WARN] GPU NVIDIA presente ma nvidia-smi non risponde (riavvia dopo update driver; agent-box userà fallback iGPU/CPU)"
+            missing_opt=$((missing_opt + 1))
+        fi
+        if command -v nvidia-ctk >/dev/null 2>&1 || command -v nvidia-container-cli >/dev/null 2>&1; then
+            echo " [OK]   nvidia-container-toolkit presente"
+        else
+            echo " [WARN] nvidia-container-toolkit non trovato (opzionale per GPU NVIDIA nei container)"
+            echo "        → $(pkg_install_hint "${family}" nvidia)"
+            missing_opt=$((missing_opt + 1))
+        fi
+    fi
+
+    echo "------------------------------------------------------------------"
+    if [ "${missing_req}" -eq 0 ]; then
+        echo " Risultato: TUTTE le dipendenze obbligatorie sono soddisfatte! (avvisi opzionali: ${missing_opt})"
+        echo "=================================================================="
+        return 0
+    else
+        echo " Risultato: mancano ${missing_req} dipendenze obbligatorie (e ${missing_opt} opzionali)."
+        echo "=================================================================="
+        return 1
+    fi
+}
+
+require_docker_ready() {
+    if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+        echo "[agent-box] ERRORE: Docker Engine o Docker Compose v2 non pronti sull'host." >&2
+        echo "[agent-box] Esegui './agent-box.sh check-deps' per vedere i comandi esatti per la tua distribuzione GNU/Linux." >&2
+        exit 1
+    fi
 }
 
 resolve_opensnitch_profile() {
@@ -663,6 +851,7 @@ EOF
 
 start_stack() {
     local target_dir="${1:-${SCRIPT_DIR}/workspace}"
+    require_docker_ready
     detect_user_and_display
     ensure_images_match_user
 
@@ -767,6 +956,17 @@ start_stack() {
     [ -n "${proj_mic}" ] && mic_mode="${proj_mic}"
     [ -n "${CLI_MIC}" ] && mic_mode="${CLI_MIC}"
     mic_mode="${mic_mode:-0}"
+
+    local clip_mode="${AGENT_CLIPBOARD:-}"
+    [ -z "${clip_mode}" ] && clip_mode="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_CLIPBOARD")"
+    local proj_clip
+    proj_clip="$(read_env_var "${project_env}" "AGENT_CLIPBOARD")"
+    [ -n "${proj_clip}" ] && clip_mode="${proj_clip}"
+    [ -n "${CLI_CLIPBOARD}" ] && clip_mode="${CLI_CLIPBOARD}"
+    case "${clip_mode:-1}" in
+        0|off|false|no|none) export AGENT_CLIPBOARD=0 ;;
+        *)                   export AGENT_CLIPBOARD=1 ;;
+    esac
 
     local show_snitch_win="${OPENSNITCH_SHOW_MAIN_WINDOW:-}"
     [ -z "${show_snitch_win}" ] && show_snitch_win="$(read_env_var "${SCRIPT_DIR}/.env" "OPENSNITCH_SHOW_MAIN_WINDOW")"
@@ -1047,6 +1247,23 @@ while [ $# -gt 0 ]; do
             CLI_MIC="0"
             shift
             ;;
+        --clipboard)
+            if [ $# -ge 2 ] && [[ "$2" =~ ^(on|off|1|0|true|false|yes|no)$ ]]; then
+                CLI_CLIPBOARD="$2"
+                shift 2
+            else
+                CLI_CLIPBOARD="1"
+                shift
+            fi
+            ;;
+        --clipboard=*)
+            CLI_CLIPBOARD="${1#*=}"
+            shift
+            ;;
+        --no-clipboard)
+            CLI_CLIPBOARD="0"
+            shift
+            ;;
         --fw-profile)
             if [ $# -lt 2 ]; then
                 echo "[agent-box] ERRORE: --fw-profile richiede un argomento." >&2
@@ -1094,7 +1311,28 @@ CMD="${1:-shell}"
 shift || true
 
 case "${CMD}" in
+    check-deps|doctor|deps)
+        check_host_dependencies
+        ;;
+    pull)
+        require_docker_ready
+        local_prefix="${1:-${AGENT_BOX_IMAGE_PREFIX:-ghcr.io/vetto-91/}}"
+        local_tag="${2:-${AGENT_BOX_IMAGE_TAG:-latest}}"
+        case "${local_prefix}" in
+            */) ;;
+            *) local_prefix="${local_prefix}/" ;;
+        esac
+        echo "[agent-box] Scaricamento immagini precompilate da ${local_prefix}agent-box-*:${local_tag} ..."
+        for svc in ui firewall agent; do
+            remote_img="${local_prefix}agent-box-${svc}:${local_tag}"
+            echo "[agent-box] docker pull ${remote_img}"
+            docker pull "${remote_img}"
+            docker tag "${remote_img}" "agent-box-${svc}:local"
+        done
+        echo "[agent-box] Immagini pronte e taggate come agent-box-{ui,firewall,agent}:local!"
+        ;;
     build)
+        require_docker_ready
         detect_user_and_display
         echo "[agent-box] Build immagini per ${HOST_USER} (UID=${PUID}, GID=${PGID})..."
         docker compose -f "${SCRIPT_DIR}/docker-compose.yml" build \

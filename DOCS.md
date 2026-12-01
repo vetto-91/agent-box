@@ -77,6 +77,7 @@ Sintassi generale:
 | `--no-gui` | Equivale a `--display none`. |
 | `--audio <on\|off\|1\|0>` / `--no-audio` | Abilita o disabilita l'uscita audio (default: `on`). |
 | `--mic [on\|off\|1\|0]` / `--no-mic` | Abilita o disabilita il microfono nel container (default: **disabilitato**, `0`). |
+| `--clipboard [on\|off\|1\|0]` / `--no-clipboard` | Abilita o disabilita la clipboard bidirezionale (solo testo) tra OS host e monitor virtuale Xephyr `:99` (default: `on`). |
 | `--fw-profile <profilo>` | Attiva uno dei profili di regole OpenSnitch presenti in `./opensnitch-profiles` (`interattivo`, `disabilitato`, `solo-lan`, `solo-lan-ia`, `solo-internet`, `solo-provider-ia`, `solo-443-ipv4`). |
 
 Se `cartella_progetto` viene omessa (o il primo argomento non è una directory esistente, es. `./agent-box.sh claude --version`), viene montata automaticamente la cartella `./workspace`.
@@ -104,6 +105,8 @@ Quando esci da un agente specifico (`claude`, `codex`, `grok`, `agy`, `pi`, `gem
 | `agy-desktop` / `agy-gui` / `antigravity-desktop` | Avvia **Antigravity (`agy`)** in una finestra grafica Alacritty dedicata (oppure `--web` per Project IDX). |
 | `pi-desktop` / `pi-gui` | Avvia **Pi Coding Agent** in una finestra grafica Alacritty dedicata. |
 | `hermes-desktop` / `hermes-gui` | Avvia **Hermes Agent** in una finestra grafica Alacritty dedicata. |
+| `check-deps` / `doctor` | Rileva la distribuzione GNU/Linux host (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE, Alpine), verifica Docker, Compose v2, NFQUEUE, utility X11 e NVIDIA, e stampa i comandi esatti per installare eventuali dipendenze mancanti. |
+| `pull` | Scarica le immagini Docker precompilate da GitHub Container Registry (`ghcr.io/vetto-91/agent-box-{ui,firewall,agent}:latest`) e le tagga come `:local`. |
 | `exec` | Esegue un comando arbitrario dentro il container `agent` (es. `./agent-box.sh exec /mio/progetto python3 script.py`). |
 | `apt` / `apt-get` | Installa pacchetti `.deb` al volo in modalità rootless nel sysroot persistente `/home/agent/.local/sysroot` (funziona anche eseguendo `sudo apt install ...` o `apt install ...` direttamente dentro la shell del container). |
 | `test-popup` / `popup` | Verifica il socket `osui.sock` ed esegue `curl -I https://example.com` dall'agente per far comparire il popup OpenSnitch. |

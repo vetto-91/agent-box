@@ -32,6 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libegl1 \
     dbus-x11 \
     xauth \
+    xclip \
     xserver-xephyr \
     pulseaudio-utils \
     alsa-utils \

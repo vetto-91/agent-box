@@ -7,6 +7,7 @@ Wrapper PyQt5 per il monitor virtuale Xephyr (:99):
 """
 import ctypes
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -103,6 +104,23 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
         self.sync_timer.timeout.connect(self._sync_xephyr_size)
         self.sync_timer.start(1000)
 
+        # Bridge clipboard bidirezionale sicuro (solo testo, max 2 MB) tra OS host e Xephyr (:99)
+        self.clipboard_enabled = os.environ.get("AGENT_CLIPBOARD", "1") == "1"
+        self.xclip_bin = shutil.which("xclip")
+        self._last_synced_clip = None
+        if self.clipboard_enabled:
+            if self.xclip_bin:
+                self.host_clipboard = QtWidgets.QApplication.clipboard()
+                self.host_clipboard.dataChanged.connect(self._on_host_clipboard_changed)
+                self.clip_timer = QtCore.QTimer(self)
+                self.clip_timer.timeout.connect(self._poll_xephyr_clipboard)
+                self.clip_timer.start(450)
+            else:
+                print(
+                    "[xephyr-host] xclip non installato nell'immagine UI: esegui './agent-box.sh build' per abilitare la clipboard host <-> container.",
+                    flush=True,
+                )
+
     def _start_xephyr(self):
         parent_id = int(self.container.winId())
         disp_num = self.xephyr_display.lstrip(":")
@@ -157,6 +175,61 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
             else:
                 self.showFullScreen()
             QtCore.QTimer.singleShot(150, self._sync_xephyr_size)
+
+    def _xephyr_env(self):
+        env = os.environ.copy()
+        env["DISPLAY"] = self.xephyr_display
+        env.pop("XAUTHORITY", None)
+        return env
+
+    def _on_host_clipboard_changed(self):
+        if not self.clipboard_enabled or not self.xclip_bin:
+            return
+        if self.xephyr_proc is None or self.xephyr_proc.poll() is not None:
+            return
+        try:
+            text = self.host_clipboard.text(QtGui.QClipboard.Clipboard)
+            if not text or text == self._last_synced_clip:
+                return
+            if len(text.encode("utf-8", errors="ignore")) > 2 * 1024 * 1024:
+                return
+            self._last_synced_clip = text
+            subprocess.run(
+                [self.xclip_bin, "-selection", "clipboard", "-in"],
+                input=text.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=self._xephyr_env(),
+                timeout=1.5,
+                check=False,
+            )
+        except Exception:
+            pass
+
+    def _poll_xephyr_clipboard(self):
+        if not self.clipboard_enabled or not self.xclip_bin:
+            return
+        if self.xephyr_proc is None or self.xephyr_proc.poll() is not None:
+            return
+        try:
+            res = subprocess.run(
+                [self.xclip_bin, "-selection", "clipboard", "-out"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=self._xephyr_env(),
+                timeout=1.0,
+                check=False,
+            )
+            if res.returncode != 0 or not res.stdout:
+                return
+            if len(res.stdout) > 2 * 1024 * 1024:
+                return
+            text = res.stdout.decode("utf-8", errors="replace")
+            if text and text != self._last_synced_clip:
+                self._last_synced_clip = text
+                self.host_clipboard.setText(text, QtGui.QClipboard.Clipboard)
+        except Exception:
+            pass
 
     def closeEvent(self, event: QtGui.QCloseEvent):
         if self.force_close:
