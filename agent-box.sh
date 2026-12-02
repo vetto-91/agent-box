@@ -213,10 +213,18 @@ check_host_dependencies() {
         fi
         if command -v nvidia-ctk >/dev/null 2>&1 || command -v nvidia-container-cli >/dev/null 2>&1; then
             echo " [OK]   nvidia-container-toolkit presente"
+            if [ -r /etc/nvidia-container-runtime/config.toml ] && ! grep -Eq '^[[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*true' /etc/nvidia-container-runtime/config.toml; then
+                echo " [INFO] Suggerimento stabilità GPU (systemd cgroups v2): imposta 'no-cgroups = true' in /etc/nvidia-container-runtime/config.toml"
+                echo "        → sudo nvidia-ctk config --in-place --set nvidia-container-cli.no-cgroups=true && sudo systemctl restart docker"
+            fi
         else
             echo " [WARN] nvidia-container-toolkit non trovato (opzionale per GPU NVIDIA nei container)"
             echo "        → $(pkg_install_hint "${family}" nvidia)"
             missing_opt=$((missing_opt + 1))
+        fi
+        if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet nvidia-persistenced 2>/dev/null; then
+            echo " [INFO] Servizio nvidia-persistenced non attivo (consigliato per evitare scollegamenti GPU in idle)"
+            echo "        → sudo systemctl enable --now nvidia-persistenced"
         fi
     fi
 
@@ -669,6 +677,17 @@ generate_runtime_override() {
             fi
             ;;
     esac
+
+    if [ "${enable_nvidia}" -eq 1 ]; then
+        # Dichiara esplicitamente i device /dev/nvidia* anche nello spec OCI (devices:):
+        # impedisce a systemd (cgroups v2) di revocare la GPU al container durante i daemon-reload
+        # in background (causa tipica di "Failed to initialize NVML: Unknown Error" dopo ore di uptime).
+        for nv_dev in /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/nvidia-modeset /dev/nvidia-caps/nvidia-cap*; do
+            if [ -c "${nv_dev}" ]; then
+                devices_list+=("${nv_dev}:${nv_dev}")
+            fi
+        done
+    fi
 
     if [ "${enable_igpu}" -eq 1 ]; then
         if [ -d /dev/dri ]; then
