@@ -10,7 +10,7 @@ LABEL agentbox.uid="${PUID}" \
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     python3-opensnitch-ui \
     qtwayland5 \
     qt5-gtk-platformtheme \

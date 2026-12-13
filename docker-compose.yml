@@ -20,6 +20,7 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}"
     privileged: false
     network_mode: "none"
+    ipc: private
     cap_drop:
       - ALL
     security_opt:
@@ -29,6 +30,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
       - /home/snitch/.cache:rw,noexec,nosuid,nodev,size=64m
+      - /run/user/${PUID:-1000}:rw,noexec,nosuid,nodev,size=16m,uid=${PUID:-1000},gid=${PGID:-1000},mode=0700
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
@@ -57,7 +59,6 @@ services:
       - ./ui/xephyr-fullscreen.py:/usr/local/bin/xephyr-fullscreen.py:ro
       - ./ui/xephyr-host.py:/usr/local/bin/xephyr-host.py:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:ro
-      - ${XDG_RUNTIME_DIR:-/run/user/1000}:/run/user/${PUID:-1000}:ro
     pids_limit: 512
     mem_limit: 1g
     restart: unless-stopped
@@ -78,6 +79,7 @@ services:
     depends_on:
       - opensnitch-ui
     privileged: false
+    ipc: private
     cap_drop:
       - ALL
     cap_add:
@@ -135,6 +137,7 @@ services:
       - firewall
     user: "${PUID:-1000}:${PGID:-1000}"
     privileged: false
+    ipc: private
     network_mode: "service:firewall"
     # Condivide il PID namespace con il firewall così OpenSnitch mostra il binario
     # esatto (es. node, python3, curl). L'agente (UID non-root, cap_drop: ALL)
@@ -176,6 +179,14 @@ services:
       - AGENT_REGENERATE_LOCAL_CONFIG=${AGENT_REGENERATE_LOCAL_CONFIG:-0}
       - NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}
       - NODE_OPTIONS=--dns-result-order=ipv4first
+      - DO_NOT_TRACK=1
+      - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+      - DISABLE_TELEMETRY=1
+      - DISABLE_ERROR_REPORTING=1
+      - OPENCODE_DISABLE_TELEMETRY=1
+      - POSTHOG_DISABLED=1
+      - GEMINI_TELEMETRY_ENABLED=false
+      - AIDER_ANALYTICS=false
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}

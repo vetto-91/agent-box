@@ -19,7 +19,15 @@ on:
       - "agent/**"
       - "firewall/**"
       - "ui/**"
+  schedule:
+    # Rebuild settimanale ogni lunedì alle 04:00 UTC per includere le ultime security patch Ubuntu e aggiornamenti agenti
+    - cron: "0 4 * * 1"
   workflow_dispatch:
+    inputs:
+      no_cache:
+        description: "Ricostruisci senza cache per scaricare le ultime patch OS e versioni degli agenti"
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -92,5 +100,6 @@ jobs:
           build-args: |
             PUID=1000
             PGID=1000
+          no-cache: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.no_cache) }}
           cache-from: type=gha,scope=${{ matrix.image_name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image_name }}

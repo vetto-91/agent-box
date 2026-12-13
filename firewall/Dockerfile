@@ -4,7 +4,7 @@ LABEL agentbox.base="ubuntu26.04"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     opensnitch \
     iptables \
     iproute2 \

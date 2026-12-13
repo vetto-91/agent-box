@@ -57,6 +57,9 @@ COMMON_ELECTRON_FLAGS=(
     "--disable-gpu-sandbox"
     "--password-store=gnome-libsecret"
     "--ozone-platform-hint=${OZONE_HINT}"
+    "--disable-breakpad"
+    "--disable-crash-reporter"
+    "--no-pings"
 )
 # Dentro il monitor virtuale Xephyr (:99) evita ARGB visuals e limita /dev/shm:
 # riduce rettangoli neri e artefatti su Xephyr mantenendo attiva l'accelerazione GPU

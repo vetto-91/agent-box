@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-# umask 0000 garantisce che il socket Unix /run/opensnitch/osui.sock sia
-# scrivibile anche da opensnitchd nel container firewall
-umask 0000
+# umask 0077 garantisce che il socket Unix /run/opensnitch/osui.sock sia accessibile
+# solo all'utente PUID (opensnitch-ui) e a root/DAC_OVERRIDE (opensnitchd nel firewall)
+umask 0077
 
 CONFIG_DIR="/home/snitch/.config/opensnitch"
 CONFIG_FILE="${CONFIG_DIR}/settings.conf"

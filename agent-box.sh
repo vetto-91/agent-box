@@ -395,12 +395,13 @@ detect_user_and_display() {
         "${RUNTIME_DIR}" \
         "${RUNTIME_DIR}/audio" \
         "${RUNTIME_DIR}/x11-isolated"
-    chmod 0777 "${SCRIPT_DIR}/opensnitch/socket" 2>/dev/null || true
+    chmod 0700 "${SCRIPT_DIR}/opensnitch/socket" 2>/dev/null || true
+    chmod 0700 "${RUNTIME_DIR}" 2>/dev/null || true
     chmod 1777 "${RUNTIME_DIR}/x11-isolated" 2>/dev/null || true
     # Pre-crea i FIFO audio una sola volta così opensnitch-ui e agent condividono sempre lo stesso inode
     [ -p "${RUNTIME_DIR}/audio/playback.fifo" ] || { rm -f "${RUNTIME_DIR}/audio/playback.fifo"; mkfifo "${RUNTIME_DIR}/audio/playback.fifo"; }
     [ -p "${RUNTIME_DIR}/audio/capture.fifo" ] || { rm -f "${RUNTIME_DIR}/audio/capture.fifo"; mkfifo "${RUNTIME_DIR}/audio/capture.fifo"; }
-    chmod 0666 "${RUNTIME_DIR}/audio/playback.fifo" "${RUNTIME_DIR}/audio/capture.fifo" 2>/dev/null || true
+    chmod 0600 "${RUNTIME_DIR}/audio/playback.fifo" "${RUNTIME_DIR}/audio/capture.fifo" 2>/dev/null || true
 
     # Inizializza ./hosts modificabile se non esiste ancora
     if [ ! -f "${SCRIPT_DIR}/hosts" ]; then
@@ -425,7 +426,7 @@ EOF
                 "${SCRIPT_DIR}/opensnitch/socket" \
                 "${RUNTIME_DIR}" \
                 "${SCRIPT_DIR}/hosts" 2>/dev/null || true
-            chmod 0777 "${SCRIPT_DIR}/opensnitch/socket" 2>/dev/null || true
+            chmod 0700 "${SCRIPT_DIR}/opensnitch/socket" 2>/dev/null || true
         else
             local helper_img=""
             for candidate_img in agent-box-firewall:local agent-box-ui:local ubuntu:26.04; do
@@ -438,7 +439,7 @@ EOF
                 docker run --rm -u 0:0 \
                     -v "${SCRIPT_DIR}:/fix" \
                     --entrypoint /bin/sh "${helper_img}" -c \
-                    "chown -R ${PUID}:${PGID} /fix/agent-home /fix/opensnitch/ui-config /fix/opensnitch/socket /fix/.runtime /fix/hosts 2>/dev/null || true; chmod 0777 /fix/opensnitch/socket 2>/dev/null || true"
+                    "chown -R ${PUID}:${PGID} /fix/agent-home /fix/opensnitch/ui-config /fix/opensnitch/socket /fix/.runtime /fix/hosts 2>/dev/null || true; chmod 0700 /fix/opensnitch/socket /fix/.runtime 2>/dev/null || true"
             fi
         fi
     fi
@@ -481,7 +482,7 @@ EOF
 
     if [ -n "${xauth_src}" ]; then
         cp -f "${xauth_src}" "${SCRIPT_DIR}/opensnitch/socket/.Xauthority" 2>/dev/null || true
-        chmod 0644 "${SCRIPT_DIR}/opensnitch/socket/.Xauthority" 2>/dev/null || true
+        chmod 0600 "${SCRIPT_DIR}/opensnitch/socket/.Xauthority" 2>/dev/null || true
 
         rm -f "${RUNTIME_DIR}/.Xauthority"
         if command -v xauth >/dev/null 2>&1; then
@@ -489,19 +490,19 @@ EOF
         else
             cp -f "${xauth_src}" "${RUNTIME_DIR}/.Xauthority" 2>/dev/null || true
         fi
-        chmod 0644 "${RUNTIME_DIR}/.Xauthority" 2>/dev/null || true
+        chmod 0600 "${RUNTIME_DIR}/.Xauthority" 2>/dev/null || true
     else
         touch "${SCRIPT_DIR}/opensnitch/socket/.Xauthority" "${RUNTIME_DIR}/.Xauthority"
-        chmod 0644 "${SCRIPT_DIR}/opensnitch/socket/.Xauthority" "${RUNTIME_DIR}/.Xauthority" 2>/dev/null || true
+        chmod 0600 "${SCRIPT_DIR}/opensnitch/socket/.Xauthority" "${RUNTIME_DIR}/.Xauthority" 2>/dev/null || true
     fi
 
     # Copia il cookie PulseAudio dell'host (se presente) in .runtime/pulse-cookie SOLO per opensnitch-ui
     if [ -r "${HOST_HOME}/.config/pulse/cookie" ]; then
         cp -f "${HOST_HOME}/.config/pulse/cookie" "${RUNTIME_DIR}/pulse-cookie" 2>/dev/null || true
-        chmod 0644 "${RUNTIME_DIR}/pulse-cookie" 2>/dev/null || true
+        chmod 0600 "${RUNTIME_DIR}/pulse-cookie" 2>/dev/null || true
     else
         touch "${RUNTIME_DIR}/pulse-cookie"
-        chmod 0644 "${RUNTIME_DIR}/pulse-cookie" 2>/dev/null || true
+        chmod 0600 "${RUNTIME_DIR}/pulse-cookie" 2>/dev/null || true
     fi
 
     # Autorizza l'utente locale su XWayland/X11 se xhost è installato
@@ -731,15 +732,22 @@ generate_runtime_override() {
             if [ -S "/tmp/.X11-unix/X${host_disp_num}" ]; then
                 echo "      - \"/tmp/.X11-unix/X${host_disp_num}:/tmp/.X11-unix/X${host_disp_num}:ro\""
             fi
+            if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]; then
+                echo "      - \"${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}:/run/user/${PUID}/${WAYLAND_DISPLAY}:rw\""
+            fi
             if [ -S "${XDG_RUNTIME_DIR}/pulse/native" ]; then
                 echo "      - \"${XDG_RUNTIME_DIR}/pulse/native:/run/user/${PUID}/pulse/native:rw\""
             fi
             if [ -S "${XDG_RUNTIME_DIR}/bus" ]; then
                 echo "      - \"${XDG_RUNTIME_DIR}/bus:/run/user/${PUID}/bus:rw\""
             fi
-        elif [ -S "${XDG_RUNTIME_DIR}/pulse/native" ] || [ -S "${XDG_RUNTIME_DIR}/bus" ]; then
+        elif [ -S "${XDG_RUNTIME_DIR}/pulse/native" ] || [ -S "${XDG_RUNTIME_DIR}/bus" ] || \
+             { [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]; }; then
             echo "  opensnitch-ui:"
             echo "    volumes:"
+            if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]; then
+                echo "      - \"${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}:/run/user/${PUID}/${WAYLAND_DISPLAY}:rw\""
+            fi
             if [ -S "${XDG_RUNTIME_DIR}/pulse/native" ]; then
                 echo "      - \"${XDG_RUNTIME_DIR}/pulse/native:/run/user/${PUID}/pulse/native:rw\""
             fi
@@ -878,6 +886,10 @@ start_stack() {
         mkdir -p "${target_dir}"
     fi
     export WORKSPACE_DIR="$(realpath "${target_dir}")"
+    if [ "${WORKSPACE_DIR}" = "/" ] || [ "${WORKSPACE_DIR}" = "${HOST_HOME}" ] || [ "${WORKSPACE_DIR}" = "/home" ]; then
+        echo "[agent-box] ⚠️  ATTENZIONE SICUREZZA: stai montando '${WORKSPACE_DIR}' come /workspace!" >&2
+        echo "[agent-box]    Gli agenti vedranno tutti i file in quella directory. È fortemente consigliato montare solo una sottocartella di progetto." >&2
+    fi
 
     local project_env="${WORKSPACE_DIR}/.agent-box.env"
 

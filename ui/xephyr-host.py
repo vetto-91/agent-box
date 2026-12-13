@@ -182,10 +182,36 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
         env.pop("XAUTHORITY", None)
         return env
 
+    def _is_secret_clipboard(self) -> bool:
+        """Rispetta x-kde-passwordManagerHint=secret (KeePassXC, Bitwarden, ecc.) per non esporre password."""
+        try:
+            md = self.host_clipboard.mimeData(QtGui.QClipboard.Clipboard)
+            if md is None:
+                return False
+            if md.hasFormat("x-kde-passwordManagerHint"):
+                val = bytes(md.data("x-kde-passwordManagerHint")).decode("utf-8", errors="ignore").strip().lower()
+                if val == "secret":
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def changeEvent(self, event: QtCore.QEvent):
+        super().changeEvent(event)
+        # Quando l'utente porta in primo piano il monitor virtuale, sincronizza la clipboard host -> Xephyr
+        if event.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow():
+            self._on_host_clipboard_changed()
+
     def _on_host_clipboard_changed(self):
         if not self.clipboard_enabled or not self.xclip_bin:
             return
         if self.xephyr_proc is None or self.xephyr_proc.poll() is not None:
+            return
+        # Sicurezza anti-leak: sincronizza host -> container SOLO quando il monitor virtuale è in focus
+        # (impedisce ad agenti in background di leggere password/dati copiati in altre app sull'host)
+        if not self.isActiveWindow():
+            return
+        if self._is_secret_clipboard():
             return
         try:
             text = self.host_clipboard.text(QtGui.QClipboard.Clipboard)

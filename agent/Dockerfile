@@ -12,8 +12,8 @@ LABEL agentbox.uid="${PUID}" \
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# 1. Strumenti base di sistema per agenti di coding
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# 1. Aggiornamento security patch OS + strumenti base di sistema per agenti di coding
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     git \
     curl \
     wget \
