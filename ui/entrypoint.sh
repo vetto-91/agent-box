@@ -14,12 +14,14 @@ rm -f "${SOCKET_PATH}" /tmp/osui.sock
 ln -sf "${SOCKET_PATH}" /tmp/osui.sock
 
 # Pre-configura (o aggiorna) opensnitch-ui per ascoltare sul socket condiviso col firewall
+# Sicurezza Fail-Closed: default_action = 0 (ACTION_DENY_IDX -> DENY automatico allo scadere del timeout!)
+# (0 = DENY, 1 = ALLOW, 2 = REJECT; default_duration = 0 -> once)
 cat <<EOF > "${CONFIG_FILE}"
 [global]
 server_address = unix://${SOCKET_PATH}
 address = unix://${SOCKET_PATH}
 default_timeout = 30
-default_action = 1
+default_action = 0
 default_duration = 0
 EOF
 
