@@ -114,6 +114,7 @@ if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ] && command -v Xephyr >/dev/null 2>&1; 
     rm -f "/tmp/.X11-unix/X${XEPHYR_DISPLAY#:}" "/tmp/.X${XEPHYR_DISPLAY#:}-lock" /run/agent-audio/toggle-fullscreen /run/agent-audio/start-xephyr 2>/dev/null || true
     if [ -x /usr/local/bin/xephyr-host.py ]; then
         (
+            umask 0022
             export QT_QPA_PLATFORM=xcb
             export AGENT_XEPHYR_DISPLAY="${XEPHYR_DISPLAY}"
             export AGENT_SCREEN_SIZE="${XEPHYR_SCREEN}"
