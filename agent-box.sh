@@ -32,7 +32,8 @@ Comandi GUI / Desktop:
   opencode-desktop (opencode-gui / opencode-web), aider-desktop (aider-gui),
   grok-desktop (grok-gui), gemini-desktop (gemini-gui),
   agy-desktop (agy-gui / antigravity-desktop), pi-desktop (pi-gui),
-  hermes-desktop (hermes-gui), vibe-desktop (vibe-gui / mistral-desktop / mistral-gui)
+  hermes-desktop (hermes-gui), vibe-desktop (vibe-gui / mistral-desktop / mistral-gui),
+  firefox (browser)
 
 Opzioni:
   -v, --volume HOST:CONTAINER[:ro|rw]   Monta un volume extra del progetto sul disco (ripetibile)
@@ -1387,8 +1388,12 @@ case "${CMD}" in
     agy-desktop|agy-gui|antigravity-desktop|antigravity-gui|\
     pi-desktop|pi-gui|\
     hermes-desktop|hermes-gui|\
-    vibe-desktop|vibe-gui|mistral-desktop|mistral-gui)
+    vibe-desktop|vibe-gui|mistral-desktop|mistral-gui|\
+    firefox-desktop|firefox-gui|browser)
         run_agent_cmd "${CMD}" "$@"
+        ;;
+    firefox)
+        run_agent_cmd agent-browser "$@"
         ;;
     mistral)
         run_agent_cmd vibe "$@"

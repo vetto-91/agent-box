@@ -232,6 +232,31 @@ case "${APP_NAME}" in
         done
         launch_webapp "mistral-vibe" "MistralVibe" "https://chat.mistral.ai" "$@"
         ;;
+    agent-browser|browser|firefox-desktop|firefox-gui)
+        if [ -x /usr/bin/firefox ]; then
+            # Nel container sandboxato (cap_drop: ALL, AppArmor), disabilita il sandbox interno dei tab Firefox
+            # per evitare crash delle schede su Ubuntu 24.04/26.04 (l'isolamento è già garantito dal container + OpenSnitch)
+            export MOZ_DISABLE_CONTENT_SANDBOX=1
+            export MOZ_DISABLE_RDD_SANDBOX=1
+            export MOZ_DISABLE_GMP_SANDBOX=1
+            export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1
+            export MOZ_DBUS_REMOTE=1
+            if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ]; then
+                export MOZ_ENABLE_WAYLAND=0
+            fi
+            exec /usr/bin/firefox "$@"
+        elif command -v google-chrome-stable >/dev/null 2>&1; then
+            exec google-chrome-stable \
+                "${COMMON_ELECTRON_FLAGS[@]}" \
+                --no-first-run \
+                --no-default-browser-check \
+                --user-data-dir="${HOME}/.config/agent-gui/browser" \
+                "$@"
+        else
+            echo "[agent-box] ERRORE: nessun browser (firefox / google-chrome-stable) trovato nel container." >&2
+            exit 1
+        fi
+        ;;
     agent-webapp-open)
         launch_webapp "webapp" "AgentBoxWebApp" "${1:-http://127.0.0.1:8501}"
         ;;

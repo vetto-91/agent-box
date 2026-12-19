@@ -107,6 +107,7 @@ Quando esci da un agente specifico (`claude`, `codex`, `grok`, `agy`, `pi`, `gem
 | `pi-desktop` / `pi-gui` | Avvia **Pi Coding Agent** in una finestra grafica Alacritty dedicata. |
 | `hermes-desktop` / `hermes-gui` | Avvia **Hermes Desktop** (Electron con `--no-sandbox`). |
 | `vibe-desktop` / `vibe-gui` / `mistral-desktop` / `mistral-gui` | Avvia **Mistral Vibe Desktop** ufficiale per Linux (`/opt/Vibe/le-chat-desktop` con GNOME Keyring e `--no-sandbox`). |
+| `firefox` / `browser` | Avvia **Firefox** isolato (`.deb` ufficiale Mozilla con policy anti-telemetria, profilo persistente in `./agent-home/.mozilla`, pulsante nella barra `tint2` di fianco all'ora, menu click-destro desktop e browser predefinito per `xdg-open` / `$BROWSER`). |
 | `check-deps` / `doctor` | Rileva la distribuzione GNU/Linux host (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE, Alpine), verifica Docker, Compose v2, NFQUEUE, utility X11 e NVIDIA, e stampa i comandi esatti per installare eventuali dipendenze mancanti. |
 | `pull` | Scarica le immagini Docker precompilate da GitHub Container Registry (`ghcr.io/vetto-91/agent-box-{ui,firewall,agent}:latest`) e le tagga come `:local`. |
 | `exec` | Esegue un comando arbitrario dentro il container `agent` (es. `./agent-box.sh exec /mio/progetto python3 script.py`). |

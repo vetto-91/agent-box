@@ -87,6 +87,29 @@ export BUN_TMPDIR="${HOME}/.cache/tmp"
 EOF
 fi
 
+# 3b. Imposta Firefox (agent-firefox.desktop) come browser di default per xdg-open / link OAuth
+mkdir -p "${HOME}/.config" "${HOME}/.local/share/applications" 2>/dev/null || true
+if [ ! -f /usr/share/applications/agent-firefox.desktop ]; then
+    cat <<'EOF' > "${HOME}/.local/share/applications/agent-firefox.desktop"
+[Desktop Entry]
+Type=Application
+Name=Firefox
+Comment=Browser Firefox isolato (Agent-Box)
+Exec=/usr/local/bin/agent-browser %u
+Icon=firefox
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+EOF
+fi
+cat <<'EOF' > "${HOME}/.config/mimeapps.list"
+[Default Applications]
+x-scheme-handler/http=agent-firefox.desktop
+x-scheme-handler/https=agent-firefox.desktop
+text/html=agent-firefox.desktop
+application/xhtml+xml=agent-firefox.desktop
+EOF
+
 # 4. Configurazione automatica modelli locali (OpenCode, Pi Agent, Codex)
 LOCAL_URL="${LOCAL_LLM_BASE_URL:-}"
 LOCAL_KEY="${LOCAL_LLM_API_KEY:-local}"
@@ -338,7 +361,27 @@ if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ] && [ -n "${DISPLAY:-}" ] && command -v
       <decor>yes</decor>
     </application>
   </applications>
+  <menu>
+    <file>/tmp/openbox-menu.xml</file>
+  </menu>
 </openbox_config>
+EOF
+    cat <<'EOF' > /tmp/openbox-menu.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu xmlns="http://openbox.org/3.4/menu">
+  <menu id="root-menu" label="Agent-Box">
+    <item label="Firefox (Browser isolato)">
+      <action name="Execute"><command>/usr/local/bin/agent-browser</command></action>
+    </item>
+    <item label="Terminale (Alacritty)">
+      <action name="Execute"><command>alacritty</command></action>
+    </item>
+    <separator/>
+    <item label="Schermo intero (F11)">
+      <action name="Execute"><command>sh -c 'touch /run/agent-audio/toggle-fullscreen'</command></action>
+    </item>
+  </menu>
+</openbox_menu>
 EOF
     (
         while true; do
@@ -349,9 +392,11 @@ EOF
             sleep 1
         done
     ) &
-    # Barra delle applicazioni (tint2) in basso per recuperare le finestre ridotte a icona (_)
+    # Barra delle applicazioni (tint2) in basso: finestre ridotte a icona + pulsante Firefox di fianco all'ora
     if command -v tint2 >/dev/null 2>&1; then
-        cat <<'EOF' > /tmp/tint2rc
+        FIREFOX_DESKTOP_FILE="/usr/share/applications/agent-firefox.desktop"
+        [ -f "${FIREFOX_DESKTOP_FILE}" ] || FIREFOX_DESKTOP_FILE="${HOME}/.local/share/applications/agent-firefox.desktop"
+        cat <<EOF > /tmp/tint2rc
 #-------------------------------------
 # Backgrounds
 rounded = 0
@@ -376,7 +421,7 @@ border_color = #45475a 80
 
 #-------------------------------------
 # Panel
-panel_items = TC
+panel_items = TLC
 panel_size = 100% 34
 panel_margin = 0 0
 panel_padding = 6 3 6
@@ -387,6 +432,16 @@ panel_position = bottom center horizontal
 panel_layer = top
 panel_monitor = all
 strut_policy = follow_size
+
+#-------------------------------------
+# Launcher (icona Firefox di fianco all'ora)
+launcher_padding = 6 2 6
+launcher_background_id = 0
+launcher_icon_background_id = 0
+launcher_icon_size = 24
+launcher_icon_theme_override = 0
+launcher_tooltip = 1
+launcher_item_app = ${FIREFOX_DESKTOP_FILE}
 
 #-------------------------------------
 # Taskbar

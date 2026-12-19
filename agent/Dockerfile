@@ -114,8 +114,14 @@ RUN set -eux; \
     chmod 0644 /usr/share/keyrings/claude-desktop-archive-keyring.asc /usr/share/keyrings/chatgpt-archive-keyring.gpg; \
     echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" > /etc/apt/sources.list.d/claude-desktop.list; \
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/chatgpt-archive-keyring.gpg] https://persistent.oaistatic.com/codex-app-prod/linux/deb stable main" > /etc/apt/sources.list.d/chatgpt.list; \
+    curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg -o /usr/share/keyrings/packages.mozilla.org.asc; \
+    chmod 0644 /usr/share/keyrings/packages.mozilla.org.asc; \
+    echo "deb [signed-by=/usr/share/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list; \
+    printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
+        firefox \
+        hicolor-icon-theme \
         claude-desktop \
         chatgpt \
         alacritty \
@@ -155,7 +161,12 @@ RUN set -eux; \
     fi; \
     rm -rf /var/lib/apt/lists/*
 
-# 4d. GNOME Keyring per Claude Desktop e Rust + Cargo dal sito ufficiale (https://sh.rustup.rs) via curl
+# 4d. Policy anti-telemetria Firefox + voce .desktop + GNOME Keyring per Claude/Vibe Desktop e Rust + Cargo
+RUN mkdir -p /etc/firefox/policies && \
+    printf '{\n  "policies": {\n    "DisableTelemetry": true,\n    "DisableFirefoxStudies": true,\n    "DisablePocket": true,\n    "DisableAppUpdate": true,\n    "DontCheckDefaultBrowser": true,\n    "OverrideFirstRunPage": "",\n    "OverridePostUpdatePage": "",\n    "UserMessaging": {\n      "WhatsNew": false,\n      "ExtensionRecommendations": false,\n      "FeatureRecommendations": false,\n      "SkipOnboarding": true\n    }\n  }\n}\n' > /etc/firefox/policies/policies.json && \
+    printf '[Desktop Entry]\nType=Application\nName=Firefox\nComment=Browser Firefox isolato (Agent-Box)\nExec=/usr/local/bin/agent-browser %%u\nIcon=firefox\nTerminal=false\nCategories=Network;WebBrowser;\nMimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\n' > /usr/share/applications/agent-firefox.desktop
+
+# 4e. GNOME Keyring per Claude Desktop e Rust + Cargo dal sito ufficiale (https://sh.rustup.rs) via curl
 ENV RUSTUP_HOME=/opt/rust/rustup
 RUN set -eux; \
     apt-get update; \
@@ -225,6 +236,7 @@ ENV HOME=/home/agent \
     REQUESTS_CA_BUNDLE=/tmp/ca-certificates.crt \
     CURL_CA_BUNDLE=/tmp/ca-certificates.crt \
     NODE_EXTRA_CA_CERTS=/tmp/ca-certificates.crt \
+    BROWSER=/usr/local/bin/agent-browser \
     PATH="/home/agent/.pi/bin:/home/agent/.hermes/bin:/home/agent/.local/sysroot/usr/bin:/home/agent/.local/sysroot/bin:/home/agent/.cargo/bin:/opt/rust/cargo/bin:/home/agent/.npm-global/bin:/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/home/agent/.opencode/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -245,6 +257,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/agent-gui-launcher /usr
         pi-desktop pi-gui \
         hermes-desktop hermes-gui \
         vibe-desktop vibe-gui mistral-desktop mistral-gui \
+        firefox-desktop firefox-gui browser agent-browser \
         agent-webapp-open; do \
         ln -sf /usr/local/bin/agent-gui-launcher "/usr/local/bin/${cmd}"; \
     done

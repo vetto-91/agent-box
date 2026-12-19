@@ -84,6 +84,7 @@ Quando esci da un agente specifico (`claude`, `codex`, `opencode`, ecc.), **rima
 ./agent-box.sh pi-desktop /percorso/mio-progetto        # Pi Agent in finestra grafica dedicata (alias: pi-gui)
 ./agent-box.sh hermes-desktop /percorso/mio-progetto    # Hermes Agent in finestra grafica dedicata (alias: hermes-gui)
 ./agent-box.sh vibe-desktop /percorso/mio-progetto      # Mistral Vibe Desktop ufficiale (alias: vibe-gui / mistral-desktop)
+./agent-box.sh firefox /percorso/mio-progetto           # Browser Firefox isolato (anche dalla barra in basso e via xdg-open/$BROWSER)
 
 # Opzioni avanzate (volumi extra sul disco, core CPU, iGPU/GPU, display X11/Wayland, profilo firewall OpenSnitch):
 ./agent-box.sh -v /percorso/dati:/dati:ro --cpus 4 --gpu auto --display auto --fw-profile solo-provider-ia claude /percorso/mio-progetto

@@ -186,6 +186,7 @@ services:
       - POSTHOG_DISABLED=1
       - GEMINI_TELEMETRY_ENABLED=false
       - AIDER_ANALYTICS=false
+      - BROWSER=/usr/local/bin/agent-browser
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
@@ -207,6 +208,8 @@ services:
       # Script entrypoint, launcher GUI e gestore pacchetti rootless (sudo/apt) sempre allineati col repository:
       - ./agent/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
       - ./agent/agent-gui-launcher.sh:/usr/local/bin/agent-gui-launcher:ro
+      - ./agent/agent-gui-launcher.sh:/usr/local/bin/agent-browser:ro
+      - ./agent/agent-gui-launcher.sh:/usr/local/bin/browser:ro
       - ./agent/agent-apt.sh:/usr/local/bin/agent-apt:ro
       - ./agent/agent-apt.sh:/usr/local/bin/sudo:ro
       - ./agent/agent-apt.sh:/usr/local/bin/apt:ro
