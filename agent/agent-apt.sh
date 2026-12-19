@@ -192,7 +192,9 @@ case "${SUBCMD}" in
                 "${SYSROOT}/usr/bin/chatgpt" \
                 "${SYSROOT}/usr/bin/opencode-desktop" \
                 "${SYSROOT}/usr/bin/ai.opencode" \
-                "${SYSROOT}/usr/bin/ai.opencode.desktop" 2>/dev/null || true
+                "${SYSROOT}/usr/bin/ai.opencode.desktop" \
+                "${SYSROOT}/usr/bin/le-chat-desktop" \
+                "${SYSROOT}/usr/bin/vibe-desktop" 2>/dev/null || true
             rm -f "${APT_TMP}/cache/archives/"*.deb
             echo "[agent-apt] Installati ${DEB_COUNT} pacchetti in ${SYSROOT} (persistenti in ./agent-home)."
         else

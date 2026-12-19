@@ -98,13 +98,14 @@ RUN if [ "${INSTALL_AIDER_AT_BUILD}" = "1" ]; then \
         chmod +x /usr/local/bin/aider; \
     fi
 
-# 4b. Wrapper per Claude Code, Hermes Agent, OpenCode e Pi Agent (installati tramite script curl ufficiali in $HOME)
+# 4b. Wrapper per Claude Code, Hermes Agent, OpenCode, Pi Agent e Mistral Vibe (installati tramite script curl ufficiali in $HOME)
 COPY agent-tools-wrapper.sh /usr/local/bin/agent-tools-wrapper
 RUN chmod +x /usr/local/bin/agent-tools-wrapper && \
     ln -sf /usr/local/bin/agent-tools-wrapper /usr/local/bin/claude && \
     ln -sf /usr/local/bin/agent-tools-wrapper /usr/local/bin/opencode && \
     ln -sf /usr/local/bin/agent-tools-wrapper /usr/local/bin/pi && \
-    ln -sf /usr/local/bin/agent-tools-wrapper /usr/local/bin/hermes
+    ln -sf /usr/local/bin/agent-tools-wrapper /usr/local/bin/hermes && \
+    ln -sf /usr/local/bin/agent-tools-wrapper /usr/local/bin/vibe
 
 # 4c. Versioni GUI / Desktop degli agenti AI (Claude Desktop, ChatGPT/Codex App,
 #     OpenCode Desktop, Google Chrome App-Mode per Grok/Gemini/Aider GUI, Alacritty)
@@ -142,6 +143,12 @@ RUN set -eux; \
         rm -f /tmp/opencode-desktop.deb; \
     fi; \
     if [ "${ARCH}" = "amd64" ]; then \
+        VIBE_DEB="$(curl -fsSL https://storage.googleapis.com/mistralai-ci-desktop-app/latest-linux.yml | awk '/url:.*-amd64-linux\.deb/{print $NF; exit}' 2>/dev/null || true)"; \
+        if [ -n "${VIBE_DEB}" ]; then \
+            curl -fsSL -o /tmp/vibe-desktop.deb "https://storage.googleapis.com/mistralai-ci-desktop-app/${VIBE_DEB}" && \
+            apt-get install -y --no-install-recommends /tmp/vibe-desktop.deb && \
+            rm -f /tmp/vibe-desktop.deb; \
+        fi; \
         curl -fsSL -o /tmp/google-chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" && \
         apt-get install -y --no-install-recommends /tmp/google-chrome.deb && \
         rm -f /tmp/google-chrome.deb; \
@@ -237,6 +244,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/agent-gui-launcher /usr
         agy-desktop agy-gui antigravity-desktop antigravity-gui \
         pi-desktop pi-gui \
         hermes-desktop hermes-gui \
+        vibe-desktop vibe-gui mistral-desktop mistral-gui \
         agent-webapp-open; do \
         ln -sf /usr/local/bin/agent-gui-launcher "/usr/local/bin/${cmd}"; \
     done

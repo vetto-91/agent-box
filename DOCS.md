@@ -95,7 +95,8 @@ Quando esci da un agente specifico (`claude`, `codex`, `grok`, `agy`, `pi`, `gem
 | `gemini` | Avvia **Google Gemini CLI** (`@google/gemini-cli`). |
 | `opencode` | Avvia **OpenCode** (`opencode-ai`). |
 | `aider` | Avvia **Aider** (`aider-chat`, installato al primo avvio in `/home/agent/.local` tramite `uv`, oppure al build con `INSTALL_AIDER_AT_BUILD=1`). |
-| `hermes` | Avvia **Hermes Agent** di Nous Research (`hermes-agent`, installato al primo avvio tramite `uv`, oppure al build con `INSTALL_HERMES_AT_BUILD=1`). |
+| `hermes` | Avvia **Hermes Agent** di Nous Research (`hermes-agent`, installato tramite installer ufficiale `curl`). |
+| `vibe` / `mistral` | Avvia **Mistral Vibe CLI** (`https://mistral.ai/vibe/install.sh`, installato al primo avvio in `~/.local/bin/vibe`). |
 | `claude-desktop` / `claude-gui` | Avvia **Claude Desktop** ufficiale per Linux (GUI Electron con supporto Claude Code, MCP e **GNOME Keyring** preconfigurato per la persistenza del login). |
 | `chatgpt-desktop` / `chatgpt-gui` / `codex-desktop` / `codex-gui` | Avvia **ChatGPT / Codex Desktop App** ufficiale di OpenAI per Linux. |
 | `opencode-desktop` / `opencode-gui` / `opencode-web` | Avvia **OpenCode Desktop** ufficiale per Linux (o l'interfaccia web `opencode web`). |
@@ -104,7 +105,8 @@ Quando esci da un agente specifico (`claude`, `codex`, `grok`, `agy`, `pi`, `gem
 | `gemini-desktop` / `gemini-gui` | Avvia **Gemini** in una finestra desktop App-Mode dedicata (oppure `--terminal` per la finestra grafica CLI). |
 | `agy-desktop` / `agy-gui` / `antigravity-desktop` | Avvia **Antigravity (`agy`)** in una finestra grafica Alacritty dedicata (oppure `--web` per Project IDX). |
 | `pi-desktop` / `pi-gui` | Avvia **Pi Coding Agent** in una finestra grafica Alacritty dedicata. |
-| `hermes-desktop` / `hermes-gui` | Avvia **Hermes Agent** in una finestra grafica Alacritty dedicata. |
+| `hermes-desktop` / `hermes-gui` | Avvia **Hermes Desktop** (Electron con `--no-sandbox`). |
+| `vibe-desktop` / `vibe-gui` / `mistral-desktop` / `mistral-gui` | Avvia **Mistral Vibe Desktop** ufficiale per Linux (`/opt/Vibe/le-chat-desktop` con GNOME Keyring e `--no-sandbox`). |
 | `check-deps` / `doctor` | Rileva la distribuzione GNU/Linux host (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE, Alpine), verifica Docker, Compose v2, NFQUEUE, utility X11 e NVIDIA, e stampa i comandi esatti per installare eventuali dipendenze mancanti. |
 | `pull` | Scarica le immagini Docker precompilate da GitHub Container Registry (`ghcr.io/vetto-91/agent-box-{ui,firewall,agent}:latest`) e le tagga come `:local`. |
 | `exec` | Esegue un comando arbitrario dentro il container `agent` (es. `./agent-box.sh exec /mio/progetto python3 script.py`). |

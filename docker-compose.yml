@@ -191,6 +191,7 @@ services:
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
       - XAI_API_KEY=${XAI_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
     volumes:
       # UNICA directory del filesystem host esposta all'agente:
@@ -214,6 +215,7 @@ services:
       - ./agent/agent-tools-wrapper.sh:/usr/local/bin/opencode:ro
       - ./agent/agent-tools-wrapper.sh:/usr/local/bin/pi:ro
       - ./agent/agent-tools-wrapper.sh:/usr/local/bin/hermes:ro
+      - ./agent/agent-tools-wrapper.sh:/usr/local/bin/vibe:ro
     pids_limit: ${AGENT_PIDS_LIMIT:-4096}
     mem_limit: ${AGENT_MEM_LIMIT:-8g}
     cpus: ${AGENT_CPUS:-0}

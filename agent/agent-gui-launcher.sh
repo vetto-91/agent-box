@@ -218,6 +218,20 @@ case "${APP_NAME}" in
         echo "[agent-box] ERRORE: binario Electron di Hermes Desktop non trovato in ${HERMES_UNPACKED}." >&2
         exit 1
         ;;
+    vibe-desktop|vibe-gui|mistral-desktop|mistral-gui)
+        for vibe_bin in \
+            "${HOME}/.local/sysroot/opt/Vibe/le-chat-desktop" \
+            "${HOME}/.local/sysroot/opt/Vibe/vibe" \
+            /opt/Vibe/le-chat-desktop \
+            /opt/Vibe/vibe \
+            /usr/bin/le-chat-desktop \
+            /usr/bin/vibe-desktop; do
+            if [ -x "${vibe_bin}" ]; then
+                exec "${vibe_bin}" "${COMMON_ELECTRON_FLAGS[@]}" "$@"
+            fi
+        done
+        launch_webapp "mistral-vibe" "MistralVibe" "https://chat.mistral.ai" "$@"
+        ;;
     agent-webapp-open)
         launch_webapp "webapp" "AgentBoxWebApp" "${1:-http://127.0.0.1:8501}"
         ;;

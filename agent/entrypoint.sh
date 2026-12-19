@@ -66,7 +66,9 @@ rm -f \
     "${HOME}/.local/sysroot/usr/bin/chatgpt" \
     "${HOME}/.local/sysroot/usr/bin/opencode-desktop" \
     "${HOME}/.local/sysroot/usr/bin/ai.opencode" \
-    "${HOME}/.local/sysroot/usr/bin/ai.opencode.desktop" 2>/dev/null || true
+    "${HOME}/.local/sysroot/usr/bin/ai.opencode.desktop" \
+    "${HOME}/.local/sysroot/usr/bin/le-chat-desktop" \
+    "${HOME}/.local/sysroot/usr/bin/vibe-desktop" 2>/dev/null || true
 
 # 3. Configura prompt sandbox, TMPDIR/BUN_TMPDIR eseguibile (per opencode/opencode2/claude) e supporto TLS in .bashrc
 if [ ! -f "${HOME}/.bashrc" ] || ! grep -q "AGENT-BOX" "${HOME}/.bashrc" 2>/dev/null; then

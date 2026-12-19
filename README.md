@@ -71,6 +71,7 @@ Quando esci da un agente specifico (`claude`, `codex`, `opencode`, ecc.), **rima
 ./agent-box.sh opencode /percorso/mio-progetto
 ./agent-box.sh aider /percorso/mio-progetto
 ./agent-box.sh hermes /percorso/mio-progetto    # Hermes Agent (Nous Research)
+./agent-box.sh vibe /percorso/mio-progetto      # Mistral Vibe CLI (alias: mistral)
 
 # Oppure avvia direttamente le versioni GUI / Desktop in finestra X11 / XWayland / Wayland:
 ./agent-box.sh claude-desktop /percorso/mio-progetto    # Claude Desktop ufficiale (alias: claude-gui)
@@ -82,6 +83,7 @@ Quando esci da un agente specifico (`claude`, `codex`, `opencode`, ecc.), **rima
 ./agent-box.sh agy-desktop /percorso/mio-progetto       # Antigravity in finestra grafica dedicata (alias: agy-gui)
 ./agent-box.sh pi-desktop /percorso/mio-progetto        # Pi Agent in finestra grafica dedicata (alias: pi-gui)
 ./agent-box.sh hermes-desktop /percorso/mio-progetto    # Hermes Agent in finestra grafica dedicata (alias: hermes-gui)
+./agent-box.sh vibe-desktop /percorso/mio-progetto      # Mistral Vibe Desktop ufficiale (alias: vibe-gui / mistral-desktop)
 
 # Opzioni avanzate (volumi extra sul disco, core CPU, iGPU/GPU, display X11/Wayland, profilo firewall OpenSnitch):
 ./agent-box.sh -v /percorso/dati:/dati:ro --cpus 4 --gpu auto --display auto --fw-profile solo-provider-ia claude /percorso/mio-progetto

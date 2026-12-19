@@ -25,13 +25,14 @@ Utilizzo: $0 [OPZIONI] <COMANDO> [cartella_progetto] [argomenti...]
 
 Comandi CLI:
   check-deps (doctor), pull, build, shell, exec, apt, fw-profile, test-popup, test-isolation, logs, stop
-  claude, chatgpt (codex), grok, agy, pi, gemini, opencode, aider, hermes
+  claude, chatgpt (codex), grok, agy, pi, gemini, opencode, aider, hermes, vibe (mistral)
 
 Comandi GUI / Desktop:
   claude-desktop (claude-gui), chatgpt-desktop (chatgpt-gui / codex-desktop / codex-gui),
   opencode-desktop (opencode-gui / opencode-web), aider-desktop (aider-gui),
   grok-desktop (grok-gui), gemini-desktop (gemini-gui),
-  agy-desktop (agy-gui / antigravity-desktop), pi-desktop (pi-gui), hermes-desktop (hermes-gui)
+  agy-desktop (agy-gui / antigravity-desktop), pi-desktop (pi-gui),
+  hermes-desktop (hermes-gui), vibe-desktop (vibe-gui / mistral-desktop / mistral-gui)
 
 Opzioni:
   -v, --volume HOST:CONTAINER[:ro|rw]   Monta un volume extra del progetto sul disco (ripetibile)
@@ -1376,7 +1377,7 @@ case "${CMD}" in
         start_stack "${TARGET}"
         dc exec agent bash
         ;;
-    claude|grok|agy|pi|gemini|opencode|aider|hermes|\
+    claude|grok|agy|pi|gemini|opencode|aider|hermes|vibe|\
     claude-desktop|claude-gui|\
     chatgpt-desktop|chatgpt-gui|codex-desktop|codex-gui|\
     opencode-desktop|opencode-gui|opencode-web|\
@@ -1385,8 +1386,12 @@ case "${CMD}" in
     gemini-desktop|gemini-gui|\
     agy-desktop|agy-gui|antigravity-desktop|antigravity-gui|\
     pi-desktop|pi-gui|\
-    hermes-desktop|hermes-gui)
+    hermes-desktop|hermes-gui|\
+    vibe-desktop|vibe-gui|mistral-desktop|mistral-gui)
         run_agent_cmd "${CMD}" "$@"
+        ;;
+    mistral)
+        run_agent_cmd vibe "$@"
         ;;
     chatgpt|codex)
         run_agent_cmd codex "$@"

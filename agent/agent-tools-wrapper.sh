@@ -98,6 +98,18 @@ case "${TOOL}" in
         fi
         exec "${BIN}" "$@"
         ;;
+    vibe)
+        BIN="${HOME}/.local/bin/vibe"
+        if [ ! -x "${BIN}" ]; then
+            echo "[agent-box] Installazione Mistral Vibe CLI dal sito ufficiale (https://mistral.ai/vibe/install.sh) in ${HOME}/.local/bin ..."
+            curl -fSL --connect-timeout 15 https://mistral.ai/vibe/install.sh | bash
+        fi
+        if [ ! -x "${BIN}" ]; then
+            echo "[agent-box] ERRORE: eseguibile 'vibe' non trovato in ${BIN} dopo l'installazione." >&2
+            exit 1
+        fi
+        exec "${BIN}" "$@"
+        ;;
     *)
         echo "[agent-box] Tool sconosciuto: ${TOOL}" >&2
         exit 1
