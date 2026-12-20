@@ -38,12 +38,19 @@ case "${TOOL}" in
     opencode)
         BIN="${HOME}/.opencode/bin/opencode"
         if [ ! -x "${BIN}" ]; then
-            echo "[agent-box] Installazione OpenCode v2 dal sito ufficiale (https://opencode.ai/v2/install) in ${HOME}/.opencode ..."
-            echo "[agent-box] (Download da opencode.ai e registry.npmjs.org: se appare un popup OpenSnitch, approvalo per continuare)"
-            OC_INSTALLER="${HOME}/.cache/tmp/opencode-v2-install.$$.sh"
-            curl -fSL --connect-timeout 15 -o "${OC_INSTALLER}" https://opencode.ai/v2/install
-            bash "${OC_INSTALLER}" --no-modify-path
-            rm -f "${OC_INSTALLER}"
+            if [ -x /opt/OpenCode/resources/opencode-cli ]; then
+                echo "[agent-box] Inizializzazione rapida OpenCode CLI v2 in ${HOME}/.opencode/bin (da OpenCode Desktop preinstallato)..."
+                mkdir -p "${HOME}/.opencode/bin"
+                cp -f /opt/OpenCode/resources/opencode-cli "${BIN}"
+                chmod +x "${BIN}"
+            else
+                echo "[agent-box] Installazione OpenCode v2 dal sito ufficiale (https://opencode.ai/v2/install) in ${HOME}/.opencode ..."
+                echo "[agent-box] (Download ~150 MB da opencode.ai e registry.npmjs.org: può richiedere 2-4 minuti; se appare un popup OpenSnitch, approvalo)"
+                OC_INSTALLER="${HOME}/.cache/tmp/opencode-v2-install.$$.sh"
+                curl -fSL --connect-timeout 15 -o "${OC_INSTALLER}" https://opencode.ai/v2/install
+                bash "${OC_INSTALLER}" --no-modify-path
+                rm -f "${OC_INSTALLER}"
+            fi
         fi
         if [ ! -x "${BIN}" ]; then
             echo "[agent-box] ERRORE: eseguibile 'opencode' non trovato in ${BIN} dopo l'installazione." >&2

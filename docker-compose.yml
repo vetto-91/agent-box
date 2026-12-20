@@ -221,6 +221,7 @@ services:
       - ./agent/agent-tools-wrapper.sh:/usr/local/bin/vibe:ro
     pids_limit: ${AGENT_PIDS_LIMIT:-4096}
     mem_limit: ${AGENT_MEM_LIMIT:-8g}
+    oom_score_adj: 500
     cpus: ${AGENT_CPUS:-0}
 
   # ============================================================================

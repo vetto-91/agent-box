@@ -61,13 +61,20 @@ COMMON_ELECTRON_FLAGS=(
     "--disable-crash-reporter"
     "--no-pings"
 )
-# Dentro il monitor virtuale Xephyr (:99) evita ARGB visuals e limita /dev/shm:
-# riduce rettangoli neri e artefatti su Xephyr mantenendo attiva l'accelerazione GPU
+# Dentro il monitor virtuale Xephyr (:99) disabilita il GPU compositing delle sole UI Electron/Chromium
+# (evita crash di XWayland/Wayland e del driver GPU host durante lo streaming veloce es. opencode-desktop;
+# la GPU NVIDIA/iGPU resta comunque 100% attiva per CUDA, modelli e tutte le app del progetto).
+# Imposta AGENT_ELECTRON_GPU=1 in .env solo se vuoi forzare il GPU compositing anche nelle UI Electron.
 if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ]; then
     export XLIB_SKIP_ARGB_VISUALS=1
     COMMON_ELECTRON_FLAGS+=(
         "--disable-dev-shm-usage"
     )
+    if [ "${AGENT_ELECTRON_GPU:-0}" != "1" ]; then
+        COMMON_ELECTRON_FLAGS+=(
+            "--disable-gpu-compositing"
+        )
+    fi
 fi
 
 launch_webapp() {
