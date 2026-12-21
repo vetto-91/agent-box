@@ -10,6 +10,7 @@ RUNTIME_OVERRIDE_FILE="${RUNTIME_DIR}/docker-compose.override.yml"
 # Opzioni CLI (valorizzate prima del sottocomando)
 CLI_EXTRA_VOLUMES=()
 CLI_CPUS=""
+CLI_RAM=""
 CLI_GPU=""
 CLI_DISPLAY_MODE=""
 CLI_SCREEN_SIZE=""
@@ -38,6 +39,8 @@ Comandi GUI / Desktop:
 Opzioni:
   -v, --volume HOST:CONTAINER[:ro|rw]   Monta un volume extra del progetto sul disco (ripetibile)
   --cpus <N|all>                        Numero di core CPU per l'agente (default: tutti)
+  --ram <SIZE|auto>                     Limite RAM per l'agente (es. 4g, 16g, 6144m, auto; alias: --mem)
+                                        (non supera mai la RAM disponibile sull'host meno 1 GB di sicurezza)
   --gpu <auto|all|igpu|nvidia|none>     Accesso iGPU/GPU (default: auto)
   --display <auto|isolated|wayland|x11-unsafe|none>
                                         Modalità display grafico (default: auto -> Xephyr :99 isolato)
@@ -919,7 +922,54 @@ start_stack() {
     local proj_mem
     proj_mem="$(read_env_var "${project_env}" "AGENT_MEM_LIMIT")"
     [ -n "${proj_mem}" ] && mem_limit="${proj_mem}"
-    [ -n "${mem_limit}" ] && export AGENT_MEM_LIMIT="${mem_limit}"
+    [ -n "${CLI_RAM}" ] && mem_limit="${CLI_RAM}"
+    mem_limit="${mem_limit:-8g}"
+
+    # Safety cap RAM: non superare mai (MemAvailable dell'host - 1024 MB) per evitare freeze/OOM dell'host
+    local host_avail_kb host_avail_mb safe_max_mb
+    host_avail_kb="$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+    if [ "${host_avail_kb:-0}" -gt 0 ]; then
+        host_avail_mb=$((host_avail_kb / 1024))
+        safe_max_mb=$((host_avail_mb - 1024))
+        [ "${safe_max_mb}" -lt 512 ] && safe_max_mb=512
+    else
+        safe_max_mb=0
+    fi
+
+    local req_mem_lower
+    req_mem_lower="$(printf '%s' "${mem_limit}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    if [ "${req_mem_lower}" = "auto" ] || [ "${req_mem_lower}" = "max" ]; then
+        if [ "${safe_max_mb}" -gt 0 ]; then
+            mem_limit="${safe_max_mb}m"
+        else
+            mem_limit="8g"
+        fi
+    else
+        # Supporta anche solo numero intero (es. --ram 12 -> 12g) e normalizza gb/mb/kb per Docker (g/m/k)
+        if printf '%s\n' "${req_mem_lower}" | grep -Eq '^[0-9]+$'; then
+            req_mem_lower="${req_mem_lower}g"
+        fi
+        req_mem_lower="${req_mem_lower%b}"
+        mem_limit="${req_mem_lower}"
+        if [ "${safe_max_mb}" -gt 0 ]; then
+            local req_mb=0
+            if printf '%s\n' "${req_mem_lower}" | grep -Eq '^[0-9]+(\.[0-9]+)?g(b)?$'; then
+                local num="${req_mem_lower%b}"; num="${num%g}"
+                req_mb="$(awk -v n="${num}" 'BEGIN {printf "%d", n * 1024}')"
+            elif printf '%s\n' "${req_mem_lower}" | grep -Eq '^[0-9]+(\.[0-9]+)?m(b)?$'; then
+                local num="${req_mem_lower%b}"; num="${num%m}"
+                req_mb="$(awk -v n="${num}" 'BEGIN {printf "%d", n}')"
+            elif printf '%s\n' "${req_mem_lower}" | grep -Eq '^[0-9]+k(b)?$'; then
+                local num="${req_mem_lower%b}"; num="${num%k}"
+                req_mb=$((num / 1024))
+            fi
+            if [ "${req_mb}" -gt 0 ] && [ "${req_mb}" -gt "${safe_max_mb}" ]; then
+                echo "[agent-box] ATTENZIONE: RAM richiesta (${mem_limit}) supera il tetto sicuro disponibile (${safe_max_mb}m = RAM libera host - 1 GB). Limitata automaticamente a ${safe_max_mb}m." >&2
+                mem_limit="${safe_max_mb}m"
+            fi
+        fi
+    fi
+    export AGENT_MEM_LIMIT="${mem_limit}"
 
     local shm_size="${AGENT_SHM_SIZE:-}"
     [ -z "${shm_size}" ] && shm_size="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_SHM_SIZE")"
@@ -1073,7 +1123,7 @@ start_stack() {
 
     echo "[agent-box] Utente rilevato : ${HOST_USER} (UID=${PUID}, GID=${PGID})"
     echo "[agent-box] Sessione grafica: ${XDG_SESSION_TYPE} | Agente GUI: ${AGENT_GUI_SUMMARY}"
-    echo "[agent-box] Risorse CPU/GPU : ${AGENT_CPUS}/${host_cpus} core | ${AGENT_GPU_SUMMARY} | ${AGENT_AUDIO_SUMMARY}"
+    echo "[agent-box] Risorse CPU/RAM : ${AGENT_CPUS}/${host_cpus} core | RAM=${AGENT_MEM_LIMIT}$([ "${safe_max_mb}" -gt 0 ] && printf ' (max sicuro=%sm)' "${safe_max_mb}") | ${AGENT_GPU_SUMMARY} | ${AGENT_AUDIO_SUMMARY}"
     echo "[agent-box] Workspace       : ${WORKSPACE_DIR}"
     if [ "${#all_extra_vols[@]}" -gt 0 ]; then
         echo "[agent-box] Volumi extra    : ${all_extra_vols[*]}"
@@ -1200,6 +1250,18 @@ while [ $# -gt 0 ]; do
             ;;
         --cpus=*)
             CLI_CPUS="${1#*=}"
+            shift
+            ;;
+        --ram|--mem|--memory)
+            if [ $# -lt 2 ]; then
+                echo "[agent-box] ERRORE: $1 richiede un argomento (es. 4g, 16g, 6144m, auto)." >&2
+                exit 1
+            fi
+            CLI_RAM="$2"
+            shift 2
+            ;;
+        --ram=*|--mem=*|--memory=*)
+            CLI_RAM="${1#*=}"
             shift
             ;;
         --gpu)

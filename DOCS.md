@@ -70,6 +70,7 @@ Sintassi generale:
 | :--- | :--- |
 | `-v`, `--volume HOST:CONTAINER[:ro\|rw]` | Monta un volume extra del progetto sul disco dentro `agent` (ripetibile più volte). |
 | `--cpus <N\|all>` | Numero di core CPU da assegnare ad `agent` (default: `all`, tutti i core dell'host). |
+| `--ram <SIZE\|auto>` | Limite RAM assegnato ad `agent` (es. `4g`, `16g`, `6144m`, `auto`; alias: `--mem`, `--memory`). Limitato automaticamente a `MemAvailable - 1 GB` sull'host per sicurezza. |
 | `--gpu <auto\|all\|igpu\|nvidia\|none>` | Configura l'accesso a iGPU (`/dev/dri`, `/dev/kfd`) e GPU NVIDIA (default: `auto`). |
 | `--display <auto\|isolated\|wayland\|x11-unsafe\|none>` | Modalità display grafico (default: `auto` → monitor virtuale isolato `Xephyr :99` con `openbox` e `xdotool` sia su X11 che su Wayland/XWayland). |
 | `--screen <WxH>` | Risoluzione iniziale del monitor virtuale `Xephyr` (es. `1920x1080`, default `1600x900`). |
