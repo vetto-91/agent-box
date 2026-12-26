@@ -19,6 +19,7 @@ RUN mkdir -p /etc/opensnitchd/rules /run/opensnitch
 COPY default-config.json /etc/opensnitchd/default-config.json
 COPY system-fw.json /etc/opensnitchd/system-fw.json
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh && \
+    find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

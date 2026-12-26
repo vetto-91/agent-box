@@ -39,16 +39,21 @@ ensure_virtual_display() {
 }
 ensure_virtual_display
 
-# Inizializza e sblocca GNOME Keyring (Secret Service API) per Claude Desktop e altre app Electron
-if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+# Inizializza e sblocca GNOME Keyring (Secret Service API) per Claude Desktop e altre app Electron (senza eval)
+if [ -x /usr/bin/gnome-keyring-daemon ]; then
     mkdir -p "${HOME}/.local/share/keyrings" "${HOME}/.cache"
     chmod 0700 "${HOME}/.local/share/keyrings"
     if [ ! -f "${HOME}/.local/share/keyrings/default" ]; then
         printf 'login' > "${HOME}/.local/share/keyrings/default"
     fi
     if ! pgrep -u "$(id -u)" -x gnome-keyring-daemon >/dev/null 2>&1; then
-        eval "$(printf '\n' | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null || true)"
-        export GNOME_KEYRING_CONTROL
+        while IFS='=' read -r _kr_key _kr_val; do
+            case "${_kr_key}" in
+                GNOME_KEYRING_CONTROL|SSH_AUTH_SOCK)
+                    export "${_kr_key}=${_kr_val}"
+                    ;;
+            esac
+        done < <(printf '\n' | /usr/bin/gnome-keyring-daemon --unlock --components=secrets 2>/dev/null || true)
     fi
 fi
 

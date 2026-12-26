@@ -25,7 +25,8 @@ if ! "${IPT}" -t mangle -L >/dev/null 2>&1; then
     fi
 fi
 
-# 1. Hardening sysctl di rete (anti-ICMP-redirect, anti-source-routing e blocco IPv6 Fail-Closed)
+# 1. Hardening sysctl di rete (anti-NAT-Slipstreaming / conntrack helper, anti-ICMP-redirect, anti-source-routing e blocco IPv6 Fail-Closed)
+sysctl -qw net.netfilter.nf_conntrack_helper=0 2>/dev/null || true
 sysctl -qw net.ipv4.conf.all.accept_redirects=0 2>/dev/null || true
 sysctl -qw net.ipv4.conf.default.accept_redirects=0 2>/dev/null || true
 sysctl -qw net.ipv4.conf.all.send_redirects=0 2>/dev/null || true
@@ -137,6 +138,7 @@ if [ "${AUTO_DNS:-1}" = "1" ]; then
             data: "",
             sensitive: false,
             list: [
+              {type: "regexp", operand: "protocol", data: "^(udp|tcp)$", sensitive: false},
               {type: $op_type, operand: "dest.ip", data: $op_data, sensitive: false},
               {type: "simple", operand: "dest.port", data: "53", sensitive: false}
             ]
@@ -413,6 +415,8 @@ fi
 # Anche se opensnitchd non è ancora partito, crasha o rimuove la sua regola NFQUEUE,
 # nessun pacchetto NEW può uscire perché la policy della catena mangle OUTPUT è DROP.
 "${IPT}" -t mangle -P OUTPUT DROP
+# Scarta immediatamente pacchetti fuori stato / malformati prima di ESTABLISHED,RELATED
+"${IPT}" -t mangle -A OUTPUT -m conntrack --ctstate INVALID -j DROP
 # Non esentare tutto -o lo in mangle OUTPUT: 127.0.0.11:53 (Docker DNS) transita su lo prima del DNAT
 # e DEVE passare da NFQUEUE/OpenSnitch così AUTO_DNS=0 può intercettare ogni singola query DNS!
 "${IPT}" -t mangle -A OUTPUT -o lo ! -d 127.0.0.11/32 -j ACCEPT

@@ -202,7 +202,7 @@ RUN set -eux; \
     printf 'pcm.!default {\n    type pulse\n    fallback "sysdefault"\n}\nctl.!default {\n    type pulse\n    fallback "sysdefault"\n}\n' > /etc/asound.conf; \
     rm -rf /var/lib/apt/lists/*
 
-LABEL agentbox.gui="6"
+LABEL agentbox.gui="7"
 
 # 5. Crea utente non-root "agent" con UID/GID corrispondenti all'utente host
 RUN (userdel -r ubuntu 2>/dev/null || true) && \
@@ -260,7 +260,8 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/agent-gui-launcher /usr
         firefox-desktop firefox-gui browser agent-browser \
         agent-webapp-open; do \
         ln -sf /usr/local/bin/agent-gui-launcher "/usr/local/bin/${cmd}"; \
-    done
+    done && \
+    find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
 
 USER ${PUID}:${PGID}
 WORKDIR /workspace

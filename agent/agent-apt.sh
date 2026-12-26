@@ -186,6 +186,8 @@ case "${SUBCMD}" in
 
         if [ "${DEB_COUNT}" -gt 0 ]; then
             fix_sysroot_links_and_pkgconfig
+            # Rimuovi eventuali bit SUID/SGID dai pacchetti estratti nel sysroot persistente
+            find "${SYSROOT}" -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
             # Non lasciare in sysroot/usr/bin wrapper GUI che scavalcano /usr/local/bin/* (--no-sandbox)
             rm -f \
                 "${SYSROOT}/usr/bin/claude-desktop" \

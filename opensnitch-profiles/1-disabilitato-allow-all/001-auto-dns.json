@@ -16,6 +16,12 @@
     "list": [
       {
         "type": "regexp",
+        "operand": "protocol",
+        "data": "^(udp|tcp)$",
+        "sensitive": false
+      },
+      {
+        "type": "regexp",
         "operand": "dest.ip",
         "data": "^(127\\.0\\.0\\.11|127\\.0\\.0\\.53)$",
         "sensitive": false

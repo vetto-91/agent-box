@@ -7,7 +7,7 @@ cp -f /etc/ssl/certs/ca-certificates.crt "${CA_BUNDLE}"
 if [ -d /etc/agent-box/certs ]; then
     CUSTOM_CA_COUNT=0
     for cert in /etc/agent-box/certs/*.crt /etc/agent-box/certs/*.pem; do
-        if [ -f "${cert}" ]; then
+        if [ -f "${cert}" ] && [ ! -L "${cert}" ]; then
             printf '\n' >> "${CA_BUNDLE}"
             cat "${cert}" >> "${CA_BUNDLE}"
             CUSTOM_CA_COUNT=$((CUSTOM_CA_COUNT + 1))
@@ -17,7 +17,7 @@ if [ -d /etc/agent-box/certs ]; then
         echo "[agent-box] Caricati ${CUSTOM_CA_COUNT} certificati CA personalizzati da ./certs in ${CA_BUNDLE}"
     fi
 fi
-chmod 0644 "${CA_BUNDLE}"
+chmod 0444 "${CA_BUNDLE}"
 
 # 2. Prepara le directory utente nel volume persistente /home/agent
 if ! mkdir -p \

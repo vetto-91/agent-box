@@ -16,6 +16,9 @@ import sys
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 
+MAX_CLIP_BYTES = 2 * 1024 * 1024
+
+
 def resize_x11_children(display_name: str, parent_win: int, width: int, height: int):
     """Ridimensiona la finestra figlia di Xephyr quando la QMainWindow cambia dimensione."""
     if width <= 0 or height <= 0:
@@ -149,7 +152,9 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
             "+extension", "DAMAGE",
             "+extension", "COMPOSITE",
         ]
-        self.xephyr_proc = subprocess.Popen(cmd)
+        xephyr_env = os.environ.copy()
+        xephyr_env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        self.xephyr_proc = subprocess.Popen(cmd, env=xephyr_env, close_fds=True)
 
     def _sync_xephyr_size(self):
         if self.xephyr_proc is not None and self.xephyr_proc.poll() is None:
@@ -185,6 +190,7 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
         env = os.environ.copy()
         env["DISPLAY"] = self.xephyr_display
         env.pop("XAUTHORITY", None)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         return env
 
     def _is_secret_clipboard(self) -> bool:
@@ -246,27 +252,48 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
         # ESCLUSIVAMENTE mentre l'utente ha il monitor virtuale attivo in primo piano.
         if not self.isActiveWindow():
             return
+        proc = None
         try:
-            res = subprocess.run(
+            # Lettura streaming limitata a MAX_CLIP_BYTES + 1 per impedire OOM DoS su agent-box-ui (mem_limit: 1g)
+            proc = subprocess.Popen(
                 [self.xclip_bin, "-selection", "clipboard", "-out"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 env=self._xephyr_env(),
-                timeout=1.0,
-                check=False,
+                close_fds=True,
             )
-            if res.returncode != 0 or not res.stdout:
+            timer = QtCore.QElapsedTimer()
+            timer.start()
+            chunks = []
+            total = 0
+            assert proc.stdout is not None
+            while True:
+                chunk = proc.stdout.read(min(65536, (MAX_CLIP_BYTES + 1) - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > MAX_CLIP_BYTES or timer.elapsed() > 1000:
+                    proc.kill()
+                    proc.wait(timeout=0.5)
+                    return
+            rc = proc.wait(timeout=0.5)
+            if rc != 0 or total == 0 or total > MAX_CLIP_BYTES:
                 return
-            if len(res.stdout) > 2 * 1024 * 1024:
-                return
-            raw_text = res.stdout.decode("utf-8", errors="replace")
-            # Sanitizza caratteri di controllo invisibili / sequenze ANSI escape (anti-pastejacking)
-            text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw_text)
+            raw_text = b"".join(chunks).decode("utf-8", errors="replace")
+            # Sanitizza sequenze ANSI CSI/OSC complete, caratteri di controllo e Unicode BiDi override (anti-pastejacking / Trojan Source)
+            text = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))", "", raw_text)
+            text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", text)
             if text and text != self._last_synced_clip:
                 self._last_synced_clip = text
                 self.host_clipboard.setText(text, QtGui.QClipboard.Clipboard)
         except Exception:
-            pass
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=0.2)
+                except Exception:
+                    pass
 
     def closeEvent(self, event: QtGui.QCloseEvent):
         if self.force_close:

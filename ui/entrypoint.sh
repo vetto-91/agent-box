@@ -13,17 +13,30 @@ mkdir -p "${CONFIG_DIR}"
 rm -f "${SOCKET_PATH}" /tmp/osui.sock
 ln -sf "${SOCKET_PATH}" /tmp/osui.sock
 
-# Pre-configura (o aggiorna) opensnitch-ui per ascoltare sul socket condiviso col firewall
-# Sicurezza Fail-Closed: default_action = 0 (ACTION_DENY_IDX -> DENY automatico allo scadere del timeout!)
-# (0 = DENY, 1 = ALLOW, 2 = REJECT; default_duration = 0 -> once)
-cat <<EOF > "${CONFIG_FILE}"
-[global]
-server_address = unix://${SOCKET_PATH}
-address = unix://${SOCKET_PATH}
-default_timeout = 30
-default_action = 0
-default_duration = 0
-EOF
+# Pre-configura (o aggiorna in modo non distruttivo) opensnitch-ui sul socket condiviso col firewall
+# Sicurezza Fail-Closed:
+# - default_action = 0 (ACTION_DENY_IDX -> DENY automatico allo scadere del timeout di 30s!)
+# - default_duration = 0 (once)
+# - default_target = 3 (destinazione esatta, mai intero eseguibile o intera porta)
+# - default_popup_advanced_dstport = true (vincola anche la porta di destinazione)
+# - disable_popups = false
+/usr/bin/python3 - "${SOCKET_PATH}" <<'PY'
+import sys
+from PyQt5 import QtCore
+
+sock = f"unix://{sys.argv[1]}"
+s = QtCore.QSettings("opensnitch", "settings")
+s.setValue("global/server_address", sock)
+s.setValue("global/address", sock)
+if s.value("global/default_timeout") is None:
+    s.setValue("global/default_timeout", 30)
+s.setValue("global/default_action", 0)
+s.setValue("global/default_duration", 0)
+s.setValue("global/default_target", 3)
+s.setValue("global/default_popup_advanced_dstport", True)
+s.setValue("global/disable_popups", False)
+s.sync()
+PY
 
 # Rende il cookie Xauthority indipendente dall'hostname del container (FamilyWild)
 if [ -n "${XAUTHORITY:-}" ] && [ -s "${XAUTHORITY}" ] && command -v xauth >/dev/null 2>&1; then
@@ -61,6 +74,7 @@ enable-shm = no
 autospawn = no
 EOF
     (
+        unset DBUS_SESSION_BUS_ADDRESS
         HOST_PULSE_SOCK="/run/user/$(id -u)/pulse/native"
         export PULSE_SERVER="unix:${HOST_PULSE_SOCK}"
         export PULSE_CLIENTCONFIG="/tmp/pulse-client.conf"
@@ -81,6 +95,7 @@ EOF
     ) &
     if [ "${AGENT_MIC:-0}" = "1" ]; then
         (
+            unset DBUS_SESSION_BUS_ADDRESS
             HOST_PULSE_SOCK="/run/user/$(id -u)/pulse/native"
             export PULSE_SERVER="unix:${HOST_PULSE_SOCK}"
             export PULSE_CLIENTCONFIG="/tmp/pulse-client.conf"
@@ -114,6 +129,7 @@ if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ] && command -v Xephyr >/dev/null 2>&1; 
     rm -f "/tmp/.X11-unix/X${XEPHYR_DISPLAY#:}" "/tmp/.X${XEPHYR_DISPLAY#:}-lock" /run/agent-ipc/toggle-fullscreen /run/agent-ipc/start-xephyr 2>/dev/null || true
     if [ -x /usr/local/bin/xephyr-host.py ]; then
         (
+            unset DBUS_SESSION_BUS_ADDRESS
             umask 0022
             export QT_QPA_PLATFORM=xcb
             export AGENT_XEPHYR_DISPLAY="${XEPHYR_DISPLAY}"
@@ -140,6 +156,7 @@ if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ] && command -v Xephyr >/dev/null 2>&1; 
         ) &
     else
         (
+            unset DBUS_SESSION_BUS_ADDRESS
             while true; do
                 Xephyr "${XEPHYR_DISPLAY}" -screen "${XEPHYR_SCREEN}" -resizeable -host-cursor -ac -nolisten tcp -iglx \
                     +extension RANDR +extension GLX +extension RENDER -title "Agent-Box Virtual Monitor (${XEPHYR_DISPLAY})" 2>&1 || true

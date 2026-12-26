@@ -105,7 +105,7 @@ Quando esci da un agente specifico (`claude`, `codex`, `opencode`, ecc.), **rima
    - `LOCAL_LLM_API_KEY=local` (opzionale)
    Verranno configurati automaticamente `~/.config/opencode/opencode.json`, `~/.pi/agent/models.json` e il profilo `local` di `~/.codex/config.toml` (`codex --profile local`).
 
-3. **`/etc/hosts` modificabile**: il file `./hosts` (creato automaticamente al primo avvio) è montato su `/etc/hosts` in scrittura dentro `agent`, quindi puoi aggiungere hostname locali personalizzati sia dall'host (`./hosts`) sia da dentro la sandbox (`/etc/hosts`), mantenendo comunque la risoluzione di `host.docker.internal`.
+3. **`/etc/hosts` personalizzabile dall'host**: il file `./hosts` (creato automaticamente al primo avvio) è montato su `/etc/hosts` in **sola lettura (`ro`)** dentro `agent` (così l'agente non può alterare la risoluzione dei nomi), mentre puoi aggiungere hostname locali personalizzati modificando `./hosts` dall'host, mantenendo comunque l'aggiornamento automatico di `host.docker.internal`.
 
 ### 4. Verificare l'isolamento con l'audit automatico
 ```bash

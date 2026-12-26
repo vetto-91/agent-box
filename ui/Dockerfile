@@ -6,7 +6,7 @@ ARG PGID=1000
 LABEL agentbox.uid="${PUID}" \
       agentbox.gid="${PGID}" \
       agentbox.base="ubuntu26.04" \
-      agentbox.version="5"
+      agentbox.version="6"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -52,7 +52,8 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY opensnitch-launcher.py /usr/local/bin/opensnitch-launcher.py
 COPY xephyr-fullscreen.py /usr/local/bin/xephyr-fullscreen.py
 COPY xephyr-host.py /usr/local/bin/xephyr-host.py
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/opensnitch-launcher.py /usr/local/bin/xephyr-fullscreen.py /usr/local/bin/xephyr-host.py
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/opensnitch-launcher.py /usr/local/bin/xephyr-fullscreen.py /usr/local/bin/xephyr-host.py && \
+    find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
 
 USER ${PUID}:${PGID}
 WORKDIR /home/snitch

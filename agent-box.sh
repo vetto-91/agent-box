@@ -571,14 +571,16 @@ ensure_images_match_user() {
     agent_gui="$(docker inspect -f '{{index .Config.Labels "agentbox.gui"}}' agent-box-agent:local 2>/dev/null || true)"
     fw_base="$(docker inspect -f '{{index .Config.Labels "agentbox.base"}}' agent-box-firewall:local 2>/dev/null || true)"
 
-    if [ "${ui_uid}" != "${PUID}" ] || [ "${ui_base}" != "${expected_base}" ] || [ "${ui_ver}" != "5" ] || \
+    if [ "${ui_uid}" != "${PUID}" ] || [ "${ui_base}" != "${expected_base}" ] || [ "${ui_ver}" != "6" ] || \
        [ "${agent_uid}" != "${PUID}" ] || [ "${agent_base}" != "${expected_base}" ] || \
-       [ "${agent_gui}" != "6" ] || [ "${fw_base}" != "${expected_base}" ]; then
+       [ "${agent_gui}" != "7" ] || [ "${fw_base}" != "${expected_base}" ]; then
         echo "[agent-box] Build automatico immagini Ubuntu 26.04 per ${HOST_USER} (UID=${PUID}, GID=${PGID})..."
         docker compose -f "${SCRIPT_DIR}/docker-compose.yml" build \
             --build-arg PUID="${PUID}" \
             --build-arg PGID="${PGID}"
     fi
+    # Difesa in profondità: assicura che nessun file in ./agent-home conservi bit SUID/SGID sull'host
+    find "${SCRIPT_DIR}/agent-home" -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
 }
 
 validate_safe_host_mount() {
@@ -748,8 +750,9 @@ generate_runtime_override() {
     case "${display_mode}" in
         none|0|off|false)
             ;;
-        wayland)
+        wayland|wayland-unsafe)
             if [ "${has_wayland}" -eq 1 ]; then
+                echo "[agent-box] ⚠️  ATTENZIONE SICUREZZA: modalità '${display_mode}' espone il socket Wayland primario dell'host all'agente (su wlroots/KDE alcuni protocolli consentono clipboard/screencopy/input virtuale). Consigliato '--display isolated' (default)." >&2
                 use_wayland=1
                 sess_type="wayland"
                 qt_plat="wayland"
@@ -758,7 +761,7 @@ generate_runtime_override() {
                 moz_wayland="1"
                 sdl_driver="wayland"
             else
-                echo "[agent-box] ATTENZIONE: --display wayland richiesto ma socket Wayland non trovato in ${XDG_RUNTIME_DIR}."
+                echo "[agent-box] ATTENZIONE: --display ${display_mode} richiesto ma socket Wayland non trovato in ${XDG_RUNTIME_DIR}." >&2
             fi
             ;;
         isolated|xephyr|x11|xwayland)
@@ -766,25 +769,20 @@ generate_runtime_override() {
             ;;
         x11-unsafe|xwayland-unsafe)
             if [ "${has_x11}" -eq 1 ]; then
-                echo "[agent-box] ATTENZIONE SICUREZZA: modalità '${display_mode}' attiva! L'agente può vedere gli schermi X11 dell'host." >&2
+                echo "[agent-box] ⚠️  ATTENZIONE SICUREZZA: modalità '${display_mode}' attiva! L'agente può vedere gli schermi X11 dell'host." >&2
                 use_x11_unsafe=1
             else
-                echo "[agent-box] ATTENZIONE: --display ${display_mode} richiesto ma /tmp/.X11-unix non trovato."
+                echo "[agent-box] ATTENZIONE: --display ${display_mode} richiesto ma /tmp/.X11-unix non trovato." >&2
             fi
             ;;
         auto|*)
             if [ "${has_x11}" -eq 1 ]; then
                 # Sia su X11 che su Wayland/XWayland usiamo il monitor virtuale isolato Xephyr (:99):
-                # blocca screenshot/keylog dell'host e consente xdotool/xrandr dentro il monitor virtuale
+                # blocca screenshot/keylog/input-injection sull'host e consente xdotool/xrandr dentro il monitor virtuale
                 use_xephyr=1
-            elif [ "${has_wayland}" -eq 1 ]; then
-                use_wayland=1
-                sess_type="wayland"
-                qt_plat="wayland"
-                gdk_back="wayland"
-                electron_hint="wayland"
-                moz_wayland="1"
-                sdl_driver="wayland"
+            else
+                # Fail-Closed: NON fare fallback silenzioso sul socket Wayland primario dell'host!
+                echo "[agent-box] AVVISO: X11/XWayland (/tmp/.X11-unix) non rilevato; per sicurezza la GUI dell'agente resta disabilitata (installa XWayland per usare il monitor virtuale isolato :99)." >&2
             fi
             ;;
     esac
@@ -1282,12 +1280,100 @@ start_stack() {
         exit 1
     fi
 
-    # Assicura che host.docker.internal risolva verso il gateway Docker in ./hosts (se non già definito manualmente)
+    # Pulisce eventuali trigger IPC residui prima dell'avvio
+    rm -f "${RUNTIME_DIR}/ipc/toggle-fullscreen" "${RUNTIME_DIR}/ipc/start-xephyr" 2>/dev/null || true
+
+    # Assicura che host.docker.internal risolva sempre verso il gateway ATTUALE di agent-box_agent_net in ./hosts
+    # (aggiorna anche un eventuale vecchio IP se Docker ha cambiato subnet bridge dopo un riavvio)
     local gw_ip
     gw_ip="$(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' agent-box_agent_net 2>/dev/null || true)"
-    if [ -n "${gw_ip}" ] && ! grep -qE '[[:space:]]host\.docker\.internal([[:space:]]|$)' "${SCRIPT_DIR}/hosts" 2>/dev/null; then
-        echo "${gw_ip} host.docker.internal" >> "${SCRIPT_DIR}/hosts"
+    if printf '%s\n' "${gw_ip}" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+        if grep -qE '[[:space:]]host\.docker\.internal([[:space:]]|$)' "${SCRIPT_DIR}/hosts" 2>/dev/null; then
+            if ! grep -qE "^${gw_ip//./\\.}[[:space:]]+host\.docker\.internal([[:space:]]|$)" "${SCRIPT_DIR}/hosts" 2>/dev/null; then
+                awk -v gw="${gw_ip}" '
+                    /[[:space:]]host\.docker\.internal([[:space:]]|$)/ { print gw " host.docker.internal"; next }
+                    { print }
+                ' "${SCRIPT_DIR}/hosts" > "${SCRIPT_DIR}/hosts.tmp" && mv -f "${SCRIPT_DIR}/hosts.tmp" "${SCRIPT_DIR}/hosts"
+                # Riavvia firewall se l IP gateway è cambiato così la regola 010-allow-env-ollama punta al nuovo gateway
+                dc restart firewall >/dev/null 2>&1 || true
+            fi
+        else
+            echo "${gw_ip} host.docker.internal" >> "${SCRIPT_DIR}/hosts"
+        fi
     fi
+}
+
+# ==============================================================================
+# 3. SCANNER ANTI-PERSISTENZA POST-SESSIONE SU /WORKSPACE
+#    Rileva modifiche a .git/config, .git/hooks/*, .envrc, .vscode/tasks.json,
+#    .gdbinit/.lldbinit che potrebbero eseguire codice sull'host fuori dalla sandbox!
+# ==============================================================================
+WORKSPACE_TRAP_SNAPSHOT=""
+
+collect_workspace_trap_hashes() {
+    local ws="$1"
+    [ -d "${ws}" ] || return 0
+    local cand
+    for cand in \
+        "${ws}/.git/config" \
+        "${ws}/.envrc" \
+        "${ws}/.vscode/tasks.json" \
+        "${ws}/.vscode/settings.json" \
+        "${ws}/.gdbinit" \
+        "${ws}/.lldbinit"; do
+        if [ -f "${cand}" ] || [ -L "${cand}" ]; then
+            sha256sum "${cand}" 2>/dev/null || printf 'LINK %s -> %s\n' "${cand}" "$(readlink "${cand}" 2>/dev/null || true)"
+        fi
+    done
+    if [ -d "${ws}/.git/hooks" ]; then
+        while IFS= read -r -d '' hook; do
+            case "${hook}" in
+                *.sample) continue ;;
+            esac
+            sha256sum "${hook}" 2>/dev/null || printf 'LINK %s -> %s\n' "${hook}" "$(readlink "${hook}" 2>/dev/null || true)"
+        done < <(find "${ws}/.git/hooks" -maxdepth 1 \( -type f -o -type l \) -print0 2>/dev/null | sort -z)
+    fi
+}
+
+arm_workspace_trap_guard() {
+    local ws="${WORKSPACE_DIR:-}"
+    [ -d "${ws}" ] || return 0
+    WORKSPACE_TRAP_SNAPSHOT="$(mktemp "${RUNTIME_DIR}/ws-guard.XXXXXX" 2>/dev/null || mktemp)"
+    chmod 0600 "${WORKSPACE_TRAP_SNAPSHOT}" 2>/dev/null || true
+    collect_workspace_trap_hashes "${ws}" > "${WORKSPACE_TRAP_SNAPSHOT}"
+    trap 'verify_workspace_traps' EXIT
+}
+
+verify_workspace_traps() {
+    local snap="${WORKSPACE_TRAP_SNAPSHOT:-}"
+    WORKSPACE_TRAP_SNAPSHOT=""
+    [ -n "${snap}" ] && [ -f "${snap}" ] || return 0
+    local ws="${WORKSPACE_DIR:-}"
+    local after_file
+    after_file="$(mktemp "${RUNTIME_DIR}/ws-guard-after.XXXXXX" 2>/dev/null || mktemp)"
+    collect_workspace_trap_hashes "${ws}" > "${after_file}"
+
+    if ! cmp -s "${snap}" "${after_file}"; then
+        echo "" >&2
+        echo "==================================================================" >&2
+        echo " 🚨 AVVISO SICUREZZA POST-SESSIONE (Controllo Anti-Persistenza Host)" >&2
+        echo "==================================================================" >&2
+        echo " Durante la sessione nella sandbox sono stati creati o modificati" >&2
+        echo " file di configurazione/hook in '${ws}' che potrebbero eseguire" >&2
+        echo " comandi sull'HOST fuori da Docker (es. lanciando git, cd o l'IDE):" >&2
+        diff -u "${snap}" "${after_file}" | grep -E '^[+-][0-9a-fA-F]{64}|^[+-]LINK ' | sed 's/^/   /' >&2 || true
+        if [ -f "${ws}/.git/config" ] && grep -iEq '^[[:space:]]*(fsmonitor|sshCommand|hooksPath|gitProxy|askPass|pager|editor|textconv|external|smudge|clean|process)[[:space:]]*=|^[[:space:]]*[a-zA-Z0-9_-]+[[:space:]]*=[[:space:]]*!' "${ws}/.git/config" 2>/dev/null; then
+            echo "" >&2
+            echo " ⚠️  ATTENZIONE CRITICA: trovate direttive eseguibili in ${ws}/.git/config:" >&2
+            grep -inE '^[[:space:]]*(fsmonitor|sshCommand|hooksPath|gitProxy|askPass|pager|editor|textconv|external|smudge|clean|process)[[:space:]]*=|^[[:space:]]*[a-zA-Z0-9_-]+[[:space:]]*=[[:space:]]*!' "${ws}/.git/config" | sed 's/^/      /' >&2 || true
+        fi
+        echo " 👉 Controlla questi file con 'cat' o 'less' PRIMA di eseguire" >&2
+        echo "    comandi git, direnv o aprire l'IDE direttamente sull'host!" >&2
+        echo "==================================================================" >&2
+    fi
+    rm -f "${snap}" "${after_file}" 2>/dev/null || true
+    # Rimuovi anche eventuali bit SUID/SGID eventualmente scritti in ./agent-home durante la sessione
+    find "${SCRIPT_DIR}/agent-home" -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
 }
 
 run_test_popup() {
@@ -1383,11 +1469,22 @@ run_security_audit() {
             echo "   [OK] playback.fifo protetto da rimozione/symlink replacement"
         fi
         echo ""
-        echo "7. Verifica integrità startup shell (~/.bashrc / ~/.profile - assenza LD_PRELOAD):"
+        echo "7. Verifica integrità startup shell (~/.bashrc / ~/.profile) e assenza binari SUID/SGID:"
         if grep -E "LD_PRELOAD|LD_AUDIT" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.bash_profile" 2>/dev/null; then
             echo "   [WARN] Trovato LD_PRELOAD/LD_AUDIT nei file di avvio di $HOME!"
         else
             echo "   [OK] Nessun hook LD_PRELOAD/LD_AUDIT nei file di avvio della home agente"
+        fi
+        SUID_FOUND="$(find / -xdev -perm /6000 -type f 2>/dev/null | head -n 5 || true)"
+        if [ -n "$SUID_FOUND" ]; then
+            echo "   [INFO] Binari SUID nel rootfs (neutralizzati da no-new-privileges=1 e CapBnd=0)"
+        else
+            echo "   [OK] Zero binari SUID/SGID presenti nell immagine container"
+        fi
+        if touch /etc/hosts 2>/dev/null; then
+            echo "   [FAIL] /etc/hosts scrivibile dall agente!"
+        else
+            echo "   [OK] /etc/hosts montato in sola lettura (impossibile avvelenare la risoluzione nomi)"
         fi
     '
     echo "=================================================================="
@@ -1567,6 +1664,7 @@ run_agent_cmd() {
         shift
     fi
     start_stack "${target}"
+    arm_workspace_trap_guard
     dc exec agent bash -c '"$1" "${@:2}"; status=$?; echo ""; echo "[agent-box] Sessione $1 terminata (exit $status). Sei nella shell del container (digita exit per uscire)."; exec bash' _ "${agent_bin}" "$@"
 }
 
@@ -1606,6 +1704,7 @@ case "${CMD}" in
     shell|sh|bash)
         TARGET="${1:-${SCRIPT_DIR}/workspace}"
         start_stack "${TARGET}"
+        arm_workspace_trap_guard
         dc exec agent bash
         ;;
     claude|grok|agy|pi|gemini|opencode|aider|hermes|vibe|\
@@ -1639,6 +1738,7 @@ case "${CMD}" in
             TARGET="${SCRIPT_DIR}/workspace"
         fi
         start_stack "${TARGET}"
+        arm_workspace_trap_guard
         dc exec agent "$@"
         ;;
     apt|apt-get)
@@ -1677,6 +1777,7 @@ case "${CMD}" in
     stop|down)
         detect_user_and_display
         dc down
+        rm -f "${RUNTIME_DIR}/ipc/toggle-fullscreen" "${RUNTIME_DIR}/ipc/start-xephyr" "${RUNTIME_OVERRIDE_FILE}" 2>/dev/null || true
         ;;
     logs)
         detect_user_and_display

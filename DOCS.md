@@ -13,7 +13,7 @@ Agent-Box separa completamente l'esecuzione dell'agente AI, il firewall di rete 
 | `opensnitch-ui` | `agent-box-ui` | GUI Qt5/PyQt5 di OpenSnitch per approvare/negare le connessioni | `network_mode: "none"`, `cap_drop: ALL`, `read_only: true`, utente host `${PUID}:${PGID}` |
 | `firewall` | `agent-box-firewall` | Demone `opensnitchd` + `iptables` Fail-Closed | `privileged: false`, sole capability `NET_ADMIN`, `NET_RAW`, `SYS_PTRACE`, `DAC_READ_SEARCH`, `DAC_OVERRIDE` |
 | `agent` | `agent-box-sandbox` | Ambiente di lavoro con gli agenti AI | `network_mode: "service:firewall"`, `pid: "service:firewall"`, `cap_drop: ALL`, `no-new-privileges: true`, `read_only: true`, vede **solo** `/workspace` |
-| `ollama` *(opzionale)* | `agent-box-ollama` | Server Ollama containerizzato (profilo `ollama`) | `cap_drop: ALL`, `no-new-privileges: true`, rete `agent_net` |
+| `ollama` *(opzionale)* | `agent-box-ollama` | Server Ollama containerizzato (profilo `ollama`) | `network_mode: "service:firewall"`, `cap_drop: ALL`, `no-new-privileges: true`, `read_only: true` |
 
 ### Perché l'agente non può aggirare il firewall
 - **Rete Fail-Closed**: `firewall/entrypoint.sh` imposta `POLICY DROP` sulla catena `mangle OUTPUT` (IPv4) e invia le nuove connessioni a `NFQUEUE --queue-num 0` **senza** `--queue-bypass`. Se `opensnitchd` non è attivo o viene terminato, tutto il traffico in uscita viene bloccato. IPv6 viene bloccato via `ip6tables` (se attivo sul kernel).
@@ -140,7 +140,7 @@ Ordine di priorità: **Opzioni CLI > variabili ambiente shell host > `.env`**.
 | `AGENT_CPUS` | *(tutti)* | Core CPU per `agent`: vuoto, `0` o `all` usa tutti i core dell'host (`nproc`), altrimenti il numero specificato (limitato a `nproc`). |
 | `AGENT_SHM_SIZE` | `512m` | Dimensione `/dev/shm` per `agent` (utile per applicazioni grafiche, browser ed Electron). |
 | `AGENT_GPU` | `auto` | Accesso GPU/iGPU: `auto` (rileva `/dev/dri`, `/dev/kfd` e runtime NVIDIA), `all`, `igpu`, `nvidia`, `none`. |
-| `AGENT_DISPLAY_MODE` | `auto` | Finestre grafiche **isolate** per agenti AI e app del progetto: `auto` usa **Wayland-only** su host Wayland (senza socket X11) oppure un server X11 annidato **Xephyr (`:99`)** su host X11, così gli screenshot dall'agente vedono **solo** le finestre del container e mai gli schermi dell'host. Valori: `auto`, `isolated`/`xephyr`, `wayland`, `x11-unsafe` (sconsigliato), `none`. |
+| `AGENT_DISPLAY_MODE` | `auto` | Finestre grafiche **isolate** per agenti AI e app del progetto: `auto` usa il monitor virtuale X11 annidato **Xephyr (`:99`)** sia su X11 che su Wayland/XWayland (senza esporre il socket X11 o Wayland dell'host all'agente; in assenza di X11/XWayland resta disabilitato in modo Fail-Closed). Valori: `auto`, `isolated`/`xephyr`, `wayland`/`wayland-unsafe` (sconsigliato), `x11-unsafe` (sconsigliato), `none`. |
 | `AGENT_SCREEN_SIZE` | `1600x900` | Risoluzione iniziale della finestra sandbox isolata `Xephyr` (`:99`, ridimensionabile). |
 | `AGENT_AUDIO` | `1` | `1` abilita l'uscita audio (altoparlanti/cuffie) tramite PulseAudio e ALSA; `0` disabilita tutto l'audio. |
 | `AGENT_MIC` | `0` | **Microfono disabilitato di default (`0`)**: il socket PulseAudio/PipeWire dell'host e i device di cattura ALSA (`/dev/snd/pcmC*D*c`) non vengono montati in `agent` (l'audio in uscita passa da un canale FIFO PCM unidirezionale). Imposta a `1` (o `--mic`) per abilitare il microfono. |
@@ -211,13 +211,11 @@ OLLAMA_API_BASE=http://ollama:11434
 
 ---
 
-## 7. File `/etc/hosts` Modificabile (`./hosts`)
+## 7. File `/etc/hosts` Personalizzabile dall'Host (`./hosts`)
 
-Il file `./hosts` nella directory del progetto viene creato automaticamente al primo avvio e montato in scrittura (`rw`) su `/etc/hosts` dentro `agent`:
+Il file `./hosts` nella directory del progetto viene creato automaticamente al primo avvio e montato in **sola lettura (`ro`)** su `/etc/hosts` dentro `agent` (impedendo ad agenti compromessi di avvelenare la risoluzione DNS locale):
 - Puoi aggiungere hostname locali dall'host modificando `./hosts` (es. `192.168.1.50 llm.locale`).
-- Anche i processi dentro `agent` possono appendere/modificare `/etc/hosts` direttamente.
-  - *Nota*: poiché `/etc` resta in sola lettura, comandi come `sed -i /etc/hosts` falliscono (tentano di creare un file temporaneo in `/etc`); usa scrittura diretta (`echo "..." >> /etc/hosts` oppure modifica `./hosts` dall'host).
-- `agent-box.sh` aggiunge automaticamente l'IP del gateway Docker per `host.docker.internal` se non è già presente in `./hosts`.
+- `agent-box.sh` mantiene aggiornato automaticamente l'IP del gateway Docker per `host.docker.internal` in `./hosts`.
 
 ---
 
@@ -233,7 +231,7 @@ Il progetto è completamente autonomo e non crea volumi Docker esterni sul siste
 | `./opensnitch/rules` | Regole permanenti di OpenSnitch (`000-allow-loopback.json`, `001-auto-dns.json`, ecc.). |
 | `./opensnitch/ui-config` | Preferenze della GUI di OpenSnitch. |
 | `./certs` | Certificati CA personalizzati/self-signed (montati `:ro` in `agent`). |
-| `./hosts` | File `/etc/hosts` condiviso e modificabile (montato `:rw` in `agent`). |
+| `./hosts` | File `/etc/hosts` personalizzabile dall'host (montato `:ro` in `agent` e `firewall`). |
 | `./.runtime` | File generati dinamicamente a runtime (`docker-compose.override.yml`, `.Xauthority` isolato per `agent`). |
 
 ---
