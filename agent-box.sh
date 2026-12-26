@@ -391,6 +391,23 @@ detect_user_and_display() {
         export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
     fi
 
+    # Rifiuta categoricamente symlink sulle directory di stato top-level (anti-symlink TOCTOU anche sotto sudo)
+    local top_state_path
+    for top_state_path in \
+        "${SCRIPT_DIR}/.env" \
+        "${SCRIPT_DIR}/hosts" \
+        "${SCRIPT_DIR}/workspace" \
+        "${SCRIPT_DIR}/agent-home" \
+        "${SCRIPT_DIR}/ollama-data" \
+        "${SCRIPT_DIR}/certs" \
+        "${SCRIPT_DIR}/opensnitch" \
+        "${RUNTIME_DIR}"; do
+        if [ -L "${top_state_path}" ]; then
+            echo "[agent-box] 🛑 BLOCCO SICUREZZA: '${top_state_path}' è un link simbolico non consentito!" >&2
+            exit 1
+        fi
+    done
+
     # Prepara le cartelle persistenti (tutte dentro la cartella del progetto) e la directory del socket condiviso
     mkdir -p \
         "${SCRIPT_DIR}/workspace" \
@@ -404,9 +421,18 @@ detect_user_and_display() {
         "${RUNTIME_DIR}/audio" \
         "${RUNTIME_DIR}/ipc" \
         "${RUNTIME_DIR}/x11-isolated"
-    chmod 0700 "${SCRIPT_DIR}/opensnitch/socket" 2>/dev/null || true
-    chmod 0700 "${RUNTIME_DIR}" "${RUNTIME_DIR}/audio" "${RUNTIME_DIR}/ipc" 2>/dev/null || true
-    chmod 1777 "${RUNTIME_DIR}/x11-isolated" 2>/dev/null || true
+    chmod 0700 \
+        "${SCRIPT_DIR}/agent-home" \
+        "${SCRIPT_DIR}/ollama-data" \
+        "${SCRIPT_DIR}/certs" \
+        "${SCRIPT_DIR}/opensnitch" \
+        "${SCRIPT_DIR}/opensnitch/rules" \
+        "${SCRIPT_DIR}/opensnitch/ui-config" \
+        "${SCRIPT_DIR}/opensnitch/socket" \
+        "${RUNTIME_DIR}" \
+        "${RUNTIME_DIR}/audio" \
+        "${RUNTIME_DIR}/ipc" \
+        "${RUNTIME_DIR}/x11-isolated" 2>/dev/null || true
     # Pre-crea i FIFO audio una sola volta (rifiuta e ricrea se qualcuno avesse messo un symlink/file regolare)
     if [ -L "${RUNTIME_DIR}/audio/playback.fifo" ] || [ ! -p "${RUNTIME_DIR}/audio/playback.fifo" ]; then
         rm -f "${RUNTIME_DIR}/audio/playback.fifo"
@@ -435,7 +461,7 @@ EOF
     if [ "${need_chown}" -eq 1 ]; then
         echo "[agent-box] Allineamento permessi cartelle locali a ${HOST_USER} (${PUID}:${PGID})..."
         if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-            chown -Rh "${PUID}:${PGID}" \
+            chown -RPh "${PUID}:${PGID}" \
                 "${SCRIPT_DIR}/agent-home" \
                 "${SCRIPT_DIR}/opensnitch/ui-config" \
                 "${SCRIPT_DIR}/opensnitch/socket" \
@@ -451,23 +477,24 @@ EOF
                 fi
             done
             if [ -n "${helper_img}" ]; then
-                # Sicurezza anti-symlink: monta SOLO le singole cartelle dati (mai SCRIPT_DIR intero) e usa chown -Rh
+                # Sicurezza anti-symlink: monta SOLO le singole cartelle dati (mai SCRIPT_DIR intero) e usa chown -RPh
                 docker run --rm -u 0:0 \
                     -v "${SCRIPT_DIR}/agent-home:/fix/agent-home" \
                     -v "${SCRIPT_DIR}/opensnitch/ui-config:/fix/ui-config" \
                     -v "${SCRIPT_DIR}/opensnitch/socket:/fix/socket" \
                     -v "${RUNTIME_DIR}:/fix/runtime" \
                     --entrypoint /bin/sh "${helper_img}" -c \
-                    "chown -Rh ${PUID}:${PGID} /fix/agent-home /fix/ui-config /fix/socket /fix/runtime 2>/dev/null || true; chmod 0700 /fix/socket /fix/runtime 2>/dev/null || true"
+                    "chown -RPh ${PUID}:${PGID} /fix/agent-home /fix/ui-config /fix/socket /fix/runtime 2>/dev/null || true; chmod 0700 /fix/socket /fix/runtime 2>/dev/null || true"
             fi
         fi
     fi
 
-    # Sincronizza PUID e PGID in .env (ignorato da git) così anche i comandi 'docker compose' diretti usano l'UID/GID corretto
+    # Sincronizza PUID e PGID in .env (ignorato da git, permessi 0600 per proteggere le API key)
     if [ ! -f "${SCRIPT_DIR}/.env" ] && [ -f "${SCRIPT_DIR}/.env.example" ]; then
         cp "${SCRIPT_DIR}/.env.example" "${SCRIPT_DIR}/.env"
     fi
     if [ -f "${SCRIPT_DIR}/.env" ]; then
+        chmod 0600 "${SCRIPT_DIR}/.env" 2>/dev/null || true
         if grep -qE '^PUID=' "${SCRIPT_DIR}/.env"; then
             sed -i "s/^PUID=.*/PUID=${PUID}/" "${SCRIPT_DIR}/.env"
         else
@@ -560,22 +587,110 @@ validate_safe_host_mount() {
     local resolved
     resolved="$(realpath -m "${raw_path}")"
 
-    # Blocca categoricamente socket Docker, rootfs host, directory di sistema, segreti utente e directory interna di agent-box
+    # Blocca categoricamente socket Docker, rootfs host, directory di sistema, segreti utente (inclusi Snap/Flatpak/dotfiles) e directory interna di agent-box
     case "${resolved}" in
-        /|/home|/root|/root/*|/etc|/etc/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/boot|/boot/*|/run|/run/*|/var/run|/var/run/*|/var/lib/docker|/var/lib/docker/*|*/docker.sock)
+        /|/home|/root|/root/*|/etc|/etc/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/boot|/boot/*|/run|/run/*|/var|/var/*|/tmp/.X11-unix|/tmp/.X11-unix/*|*/docker.sock)
             echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile montare '${resolved}' (${label}) nella sandbox!" >&2
             exit 1
             ;;
-        "${HOST_HOME}"|"${HOST_HOME}/.ssh"|"${HOST_HOME}/.ssh/"*|"${HOST_HOME}/.gnupg"|"${HOST_HOME}/.gnupg/"*|"${HOST_HOME}/.aws"|"${HOST_HOME}/.aws/"*|"${HOST_HOME}/.kube"|"${HOST_HOME}/.kube/"*|"${HOST_HOME}/.config/gh"|"${HOST_HOME}/.config/gh/"*)
-            echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile esporre '${resolved}' (${label}) alla sandbox (contiene dati personali o credenziali dell'host)!" >&2
+        "${HOST_HOME}"|\
+        "${HOST_HOME}/.ssh"|"${HOST_HOME}/.ssh/"*|\
+        "${HOST_HOME}/.gnupg"|"${HOST_HOME}/.gnupg/"*|\
+        "${HOST_HOME}/.aws"|"${HOST_HOME}/.aws/"*|\
+        "${HOST_HOME}/.azure"|"${HOST_HOME}/.azure/"*|\
+        "${HOST_HOME}/.gcloud"|"${HOST_HOME}/.gcloud/"*|\
+        "${HOST_HOME}/.kube"|"${HOST_HOME}/.kube/"*|\
+        "${HOST_HOME}/.docker"|"${HOST_HOME}/.docker/"*|\
+        "${HOST_HOME}/.pki"|"${HOST_HOME}/.pki/"*|\
+        "${HOST_HOME}/.password-store"|"${HOST_HOME}/.password-store/"*|\
+        "${HOST_HOME}/.mozilla"|"${HOST_HOME}/.mozilla/"*|\
+        "${HOST_HOME}/.thunderbird"|"${HOST_HOME}/.thunderbird/"*|\
+        "${HOST_HOME}/.config"|"${HOST_HOME}/.config/"*|\
+        "${HOST_HOME}/.local"|"${HOST_HOME}/.local/"*|\
+        "${HOST_HOME}/.var"|"${HOST_HOME}/.var/"*|\
+        "${HOST_HOME}/snap"|"${HOST_HOME}/snap/"*|\
+        "${HOST_HOME}/.kde"|"${HOST_HOME}/.kde/"*|\
+        "${HOST_HOME}/.claude"|"${HOST_HOME}/.claude/"*|"${HOST_HOME}/.claude.json"|\
+        "${HOST_HOME}/.codex"|"${HOST_HOME}/.codex/"*|\
+        "${HOST_HOME}/.gemini"|"${HOST_HOME}/.gemini/"*|\
+        "${HOST_HOME}/.opencode"|"${HOST_HOME}/.opencode/"*|\
+        "${HOST_HOME}/.pi"|"${HOST_HOME}/.pi/"*|\
+        "${HOST_HOME}/.hermes"|"${HOST_HOME}/.hermes/"*|\
+        "${HOST_HOME}/.mistral"|"${HOST_HOME}/.mistral/"*|\
+        "${HOST_HOME}/.ollama"|"${HOST_HOME}/.ollama/"*|\
+        "${HOST_HOME}/.huggingface"|"${HOST_HOME}/.huggingface/"*|\
+        "${HOST_HOME}/.bashrc"|"${HOST_HOME}/.bash_profile"|"${HOST_HOME}/.bash_logout"|"${HOST_HOME}/.profile"|\
+        "${HOST_HOME}/.zshrc"|"${HOST_HOME}/.zprofile"|"${HOST_HOME}/.zshenv"|\
+        "${HOST_HOME}/.Xauthority"|"${HOST_HOME}/.ICEauthority"|\
+        "${HOST_HOME}/.netrc"|"${HOST_HOME}/.git-credentials"|"${HOST_HOME}/.npmrc"|"${HOST_HOME}/.pypirc"|"${HOST_HOME}/.bash_history"|"${HOST_HOME}/.zsh_history")
+            echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile esporre '${resolved}' (${label}) alla sandbox (contiene dati personali, sessioni browser Snap/Flatpak o credenziali dell'host)!" >&2
             echo "[agent-box]    Monta solo una specifica sottocartella di progetto." >&2
             exit 1
             ;;
-        "${SCRIPT_DIR}"|"${SCRIPT_DIR}/.env"|"${SCRIPT_DIR}/.git"|"${SCRIPT_DIR}/.git/"*|"${SCRIPT_DIR}/opensnitch"|"${SCRIPT_DIR}/opensnitch/"*|"${SCRIPT_DIR}/.runtime"|"${SCRIPT_DIR}/.runtime/"*|"${SCRIPT_DIR}/firewall"|"${SCRIPT_DIR}/firewall/"*|"${SCRIPT_DIR}/ui"|"${SCRIPT_DIR}/ui/"*|"${SCRIPT_DIR}/agent"|"${SCRIPT_DIR}/agent/"*)
+        "${SCRIPT_DIR}"|"${SCRIPT_DIR}/.env"|"${SCRIPT_DIR}/.env.example"|"${SCRIPT_DIR}/agent-box.sh"|"${SCRIPT_DIR}/docker-compose.yml"|"${SCRIPT_DIR}/hosts"|\
+        "${SCRIPT_DIR}/.git"|"${SCRIPT_DIR}/.git/"*|\
+        "${SCRIPT_DIR}/agent-home"|"${SCRIPT_DIR}/agent-home/"*|\
+        "${SCRIPT_DIR}/ollama-data"|"${SCRIPT_DIR}/ollama-data/"*|\
+        "${SCRIPT_DIR}/certs"|"${SCRIPT_DIR}/certs/"*|\
+        "${SCRIPT_DIR}/opensnitch"|"${SCRIPT_DIR}/opensnitch/"*|\
+        "${SCRIPT_DIR}/opensnitch-profiles"|"${SCRIPT_DIR}/opensnitch-profiles/"*|\
+        "${SCRIPT_DIR}/.runtime"|"${SCRIPT_DIR}/.runtime/"*|\
+        "${SCRIPT_DIR}/firewall"|"${SCRIPT_DIR}/firewall/"*|\
+        "${SCRIPT_DIR}/ui"|"${SCRIPT_DIR}/ui/"*|\
+        "${SCRIPT_DIR}/agent"|"${SCRIPT_DIR}/agent/"*)
             echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile montare '${resolved}' (${label}) dentro l'agente (protezione integrità sandbox/firewall)!" >&2
             exit 1
             ;;
     esac
+}
+
+# Valida una specifica di volume extra HOST:CONTAINER[:ro|rw] (anti-YAML-injection, host mount safety e protezione path di sistema container)
+# Stampa la riga normalizzata "host_real:cont_norm:mode" su stdout, oppure ritorna errore / esce con blocco di sicurezza.
+validate_extra_volume_spec() {
+    local vspec="$1"
+    local label="${2:-volume extra}"
+    [ -z "${vspec}" ] && return 1
+
+    if printf '%s' "${vspec}" | LC_ALL=C grep -qE '["'\''\\[:cntrl:]]'; then
+        echo "[agent-box] 🛑 BLOCCO SICUREZZA: caratteri non consentiti in ${label} ('${vspec}')!" >&2
+        exit 1
+    fi
+
+    local host_p="" cont_p="" mode_p="" extra_p=""
+    IFS=':' read -r host_p cont_p mode_p extra_p <<< "${vspec}"
+    if [ -z "${host_p}" ] || [ -z "${cont_p}" ] || [ -n "${extra_p}" ]; then
+        echo "[agent-box] 🛑 BLOCCO SICUREZZA: formato volume non valido '${vspec}' (atteso HOST:CONTAINER[:ro|rw])!" >&2
+        exit 1
+    fi
+    if [ -n "${mode_p}" ] && [ "${mode_p}" != "ro" ] && [ "${mode_p}" != "rw" ]; then
+        echo "[agent-box] 🛑 BLOCCO SICUREZZA: modalità volume '${mode_p}' non consentita (usa solo 'ro' o 'rw')!" >&2
+        exit 1
+    fi
+    case "${cont_p}" in
+        /*) ;;
+        *)
+            echo "[agent-box] 🛑 BLOCCO SICUREZZA: il path nel container '${cont_p}' deve essere assoluto!" >&2
+            exit 1
+            ;;
+    esac
+    local norm_cont
+    norm_cont="$(realpath -m "${cont_p}")"
+    case "${norm_cont}" in
+        /|/bin|/bin/*|/sbin|/sbin/*|/usr|/usr/*|/lib|/lib/*|/lib64|/lib64/*|/opt|/opt/*|/etc|/etc/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/run|/run/*|/tmp|/workspace|/home|/home/agent|/home/agent/.bashrc|/home/agent/.bash_profile|/home/agent/.profile|/home/agent/.local|/home/agent/.local/*)
+            echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile montare un volume sopra il path riservato del container '${norm_cont}'!" >&2
+            exit 1
+            ;;
+    esac
+
+    if [[ "${host_p}" == "~/"* ]]; then
+        host_p="${HOST_HOME}/${host_p#~/}"
+    elif [ "${host_p}" = "~" ]; then
+        host_p="${HOST_HOME}"
+    fi
+    host_p="$(realpath -m "${host_p}")"
+    validate_safe_host_mount "${host_p}" "${label}"
+
+    printf '%s:%s:%s\n' "${host_p}" "${norm_cont}" "${mode_p:-rw}"
 }
 generate_runtime_override() {
     local gpu_mode="$1"
@@ -755,6 +870,14 @@ generate_runtime_override() {
         done < <(printf '%s\n' "${group_gids[@]}" | sort -u)
     fi
 
+    # Sanitizzazione rigorosa parametri inseriti nel file YAML override (anti-YAML-injection)
+    if ! printf '%s\n' "${shm_size}" | grep -Eq '^[0-9]+[bkmgBKMG]?$'; then
+        shm_size="512m"
+    fi
+    if ! printf '%s\n' "${AGENT_SCREEN_SIZE:-1600x900}" | grep -Eq '^[0-9]{3,5}x[0-9]{3,5}$'; then
+        export AGENT_SCREEN_SIZE="1600x900"
+    fi
+
     # Scrivi il file YAML override
     {
         echo "services:"
@@ -802,29 +925,15 @@ generate_runtime_override() {
 
         # Volumi extra e socket grafici
         local vol_lines=()
+        local parsed_vol host_only
         for vspec in "${extra_volumes[@]}"; do
             [ -z "${vspec}" ] && continue
-            local host_p="" cont_p="" mode_p=""
-            IFS=':' read -r host_p cont_p mode_p <<< "${vspec}"
-            if [ -z "${host_p}" ] || [ -z "${cont_p}" ]; then
-                echo "[agent-box] ATTENZIONE: volume non valido '${vspec}' (formato atteso host:container[:ro|rw])" >&2
-                continue
+            parsed_vol="$(validate_extra_volume_spec "${vspec}" "volume extra")"
+            host_only="${parsed_vol%%:*}"
+            if [ ! -e "${host_only}" ]; then
+                mkdir -p "${host_only}"
             fi
-            if [[ "${host_p}" == "~/"* ]]; then
-                host_p="${HOST_HOME}/${host_p#~/}"
-            elif [ "${host_p}" = "~" ]; then
-                host_p="${HOST_HOME}"
-            fi
-            host_p="$(realpath -m "${host_p}")"
-            validate_safe_host_mount "${host_p}" "volume extra"
-            if [ ! -e "${host_p}" ]; then
-                mkdir -p "${host_p}"
-            fi
-            if [ -n "${mode_p}" ]; then
-                vol_lines+=("${host_p}:${cont_p}:${mode_p}")
-            else
-                vol_lines+=("${host_p}:${cont_p}:rw")
-            fi
+            vol_lines+=("${parsed_vol}")
         done
 
         # Espone il FIFO del microfono (in sola lettura) SOLO quando l'utente ha abilitato esplicitamente --mic / AGENT_MIC=1
@@ -927,13 +1036,25 @@ start_stack() {
     export HOST_USER="${HOST_USER:-$(id -un)}"
     export HOST_HOME="${HOST_HOME:-$(getent passwd "${HOST_USER}" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/${HOST_USER}}")}"
     validate_safe_host_mount "${target_dir}" "WORKSPACE_DIR"
+
+    # Valida immediatamente tutti i volumi extra (CLI -v e AGENT_EXTRA_VOLUMES in .env) prima di qualsiasi build/chiamata Docker
+    local _early_env_vols _early_raw_vols _early_item
+    _early_env_vols="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_EXTRA_VOLUMES")"
+    _early_raw_vols="${AGENT_EXTRA_VOLUMES:-${_early_env_vols}}"
+    if [ -n "${_early_raw_vols}" ]; then
+        local _early_norm="${_early_raw_vols//;/,}"
+        local _early_arr=()
+        IFS=',' read -ra _early_arr <<< "${_early_norm}"
+        for _early_item in "${_early_arr[@]}"; do
+            _early_item="${_early_item#"${_early_item%%[![:space:]]*}"}"
+            _early_item="${_early_item%"${_early_item##*[![:space:]]}"}"
+            [ -n "${_early_item}" ] && validate_extra_volume_spec "${_early_item}" "AGENT_EXTRA_VOLUMES" >/dev/null
+        done
+    fi
     if [ "${#CLI_EXTRA_VOLUMES[@]}" -gt 0 ]; then
-        local _chk_v _chk_hp
+        local _chk_v
         for _chk_v in "${CLI_EXTRA_VOLUMES[@]}"; do
-            _chk_hp="${_chk_v%%:*}"
-            [[ "${_chk_hp}" == "~/"* ]] && _chk_hp="${HOST_HOME}/${_chk_hp#~/}"
-            [ "${_chk_hp}" = "~" ] && _chk_hp="${HOST_HOME}"
-            validate_safe_host_mount "${_chk_hp}" "volume extra (-v)"
+            [ -n "${_chk_v}" ] && validate_extra_volume_spec "${_chk_v}" "volume extra (-v)" >/dev/null
         done
     fi
     require_docker_ready
@@ -1124,6 +1245,7 @@ start_stack() {
     local tls_insecure="${AGENT_TLS_INSECURE:-}"
     [ -z "${tls_insecure}" ] && tls_insecure="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_TLS_INSECURE")"
     if [ "${tls_insecure}" = "1" ]; then
+        echo "[agent-box] ⚠️  ATTENZIONE SICUREZZA: AGENT_TLS_INSECURE=1 disabilita la verifica dei certificati TLS in Node.js! Consigliato copiare la CA in ./certs e impostare AGENT_TLS_INSECURE=0." >&2
         export NODE_TLS_REJECT_UNAUTHORIZED=0
     fi
 
@@ -1259,6 +1381,13 @@ run_security_audit() {
             echo "   [FAIL] playback.fifo rimovibile/sostituibile con symlink!"
         else
             echo "   [OK] playback.fifo protetto da rimozione/symlink replacement"
+        fi
+        echo ""
+        echo "7. Verifica integrità startup shell (~/.bashrc / ~/.profile - assenza LD_PRELOAD):"
+        if grep -E "LD_PRELOAD|LD_AUDIT" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.bash_profile" 2>/dev/null; then
+            echo "   [WARN] Trovato LD_PRELOAD/LD_AUDIT nei file di avvio di $HOME!"
+        else
+            echo "   [OK] Nessun hook LD_PRELOAD/LD_AUDIT nei file di avvio della home agente"
         fi
     '
     echo "=================================================================="

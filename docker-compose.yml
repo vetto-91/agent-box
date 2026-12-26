@@ -94,6 +94,12 @@ services:
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
       - net.ipv6.conf.default.disable_ipv6=1
+      - net.ipv4.conf.all.accept_redirects=0
+      - net.ipv4.conf.default.accept_redirects=0
+      - net.ipv4.conf.all.send_redirects=0
+      - net.ipv4.conf.default.send_redirects=0
+      - net.ipv4.conf.all.accept_source_route=0
+      - net.ipv4.conf.default.accept_source_route=0
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
@@ -240,6 +246,9 @@ services:
     container_name: agent-box-ollama
     profiles:
       - ollama
+    depends_on:
+      - firewall
+    network_mode: "service:firewall"
     privileged: false
     ipc: private
     cap_drop:
@@ -251,8 +260,6 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=256m
     volumes:
       - ./ollama-data:/root/.ollama:rw
-    networks:
-      - agent_net
     restart: unless-stopped
 
 networks:

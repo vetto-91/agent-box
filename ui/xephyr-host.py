@@ -142,6 +142,7 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
             "-host-cursor",
             "-ac",
             "-nolisten", "tcp",
+            "-iglx",
             "+extension", "RANDR",
             "+extension", "GLX",
             "+extension", "RENDER",

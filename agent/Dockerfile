@@ -67,7 +67,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get inst
     && rm -rf /var/lib/apt/lists/*
 
 # 2. Installa uv (package/tool manager Python velocissimo per Aider e ambienti virtuali)
-RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="/usr/local/bin" sh
+RUN curl --proto '=https' --tlsv1.2 -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="/usr/local/bin" sh
 
 # 3. Aggiorna npm (da 9.x Ubuntu a npm 11 compatibile con Node 22 in /usr/local/bin/npm) e pre-installa le CLI distribuite via npm
 #    (OpenAI Codex/ChatGPT, xAI Grok, Gemini CLI; Claude Code, OpenCode, Pi e Hermes usano gli installer ufficiali curl in $HOME)
@@ -79,13 +79,13 @@ RUN npm install -g npm@11 && \
     && /usr/local/bin/npm cache clean --force
 
 # 3b. Installa Antigravity CLI (agy) se raggiungibile al build, altrimenti wrapper lazy al primo avvio
-RUN (curl -fsSL https://antigravity.google/cli/install.sh | env HOME=/opt/agy-install bash && \
+RUN (curl --proto '=https' --tlsv1.2 -fsSL https://antigravity.google/cli/install.sh | env HOME=/opt/agy-install bash && \
      if [ -x /opt/agy-install/.local/bin/agy ]; then \
          mv /opt/agy-install/.local/bin/agy /usr/local/bin/agy; \
      fi && \
      rm -rf /opt/agy-install) || true
 RUN if [ ! -x /usr/local/bin/agy ]; then \
-        printf '#!/bin/sh\nset -e\nif [ ! -x "$HOME/.local/bin/agy" ]; then\n  echo "[agent-box] Prima esecuzione di Antigravity CLI (agy): installazione in $HOME/.local..."\n  curl -fsSL https://antigravity.google/cli/install.sh | bash\nfi\nexec "$HOME/.local/bin/agy" "$@"\n' > /usr/local/bin/agy && \
+        printf '#!/bin/sh\nset -e\nif [ ! -x "$HOME/.local/bin/agy" ]; then\n  echo "[agent-box] Prima esecuzione di Antigravity CLI (agy): installazione in $HOME/.local..."\n  curl --proto '\''=https'\'' --tlsv1.2 -fsSL https://antigravity.google/cli/install.sh | bash\nfi\nexec "$HOME/.local/bin/agy" "$@"\n' > /usr/local/bin/agy && \
         chmod +x /usr/local/bin/agy; \
     fi
 

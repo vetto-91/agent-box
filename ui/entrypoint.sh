@@ -141,7 +141,7 @@ if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ] && command -v Xephyr >/dev/null 2>&1; 
     else
         (
             while true; do
-                Xephyr "${XEPHYR_DISPLAY}" -screen "${XEPHYR_SCREEN}" -resizeable -host-cursor -ac -nolisten tcp \
+                Xephyr "${XEPHYR_DISPLAY}" -screen "${XEPHYR_SCREEN}" -resizeable -host-cursor -ac -nolisten tcp -iglx \
                     +extension RANDR +extension GLX +extension RENDER -title "Agent-Box Virtual Monitor (${XEPHYR_DISPLAY})" 2>&1 || true
                 sleep 2
             done

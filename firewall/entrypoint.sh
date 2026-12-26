@@ -25,7 +25,13 @@ if ! "${IPT}" -t mangle -L >/dev/null 2>&1; then
     fi
 fi
 
-# 1. Blocca completamente IPv6 in modo Fail-Closed (evita qualsiasi leak fuori da OpenSnitch IPv4)
+# 1. Hardening sysctl di rete (anti-ICMP-redirect, anti-source-routing e blocco IPv6 Fail-Closed)
+sysctl -qw net.ipv4.conf.all.accept_redirects=0 2>/dev/null || true
+sysctl -qw net.ipv4.conf.default.accept_redirects=0 2>/dev/null || true
+sysctl -qw net.ipv4.conf.all.send_redirects=0 2>/dev/null || true
+sysctl -qw net.ipv4.conf.default.send_redirects=0 2>/dev/null || true
+sysctl -qw net.ipv4.conf.all.accept_source_route=0 2>/dev/null || true
+sysctl -qw net.ipv4.conf.default.accept_source_route=0 2>/dev/null || true
 if [ -e /proc/net/if_inet6 ]; then
     # Tenta disabilitazione sysctl se non già applicata da Docker
     sysctl -qw net.ipv6.conf.all.disable_ipv6=1 2>/dev/null || true
@@ -71,27 +77,29 @@ if command -v conntrack >/dev/null 2>&1; then
 fi
 
 # 3. Regola permanente OpenSnitch per traffico loopback (127.0.0.0/8 ESCLUSO 127.0.0.11,
-#    che è il proxy DNS embedded di Docker verso l'esterno e va regolato da AUTO_DNS)
+#    che è il proxy DNS embedded di Docker verso l'esterno e va regolato da AUTO_DNS).
+#    Generata con jq -n per garantire escaping JSON 100% valido e immune da injection.
 LOOPBACK_NO_DOCKER_DNS_REGEX='^127\.(0\.0\.([0-9]|10|1[2-9]|[2-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])|0\.([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])|([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$'
-cat <<EOF > "${RULES_DIR}/000-allow-loopback.json"
-{
-  "created": "${RULE_TS}",
-  "updated": "${RULE_TS}",
-  "name": "000-allow-loopback",
-  "description": "Consenti traffico loopback interno (127.0.0.0/8 escluso il proxy DNS esterno Docker 127.0.0.11)",
-  "enabled": true,
-  "precedence": true,
-  "nolog": false,
-  "action": "allow",
-  "duration": "always",
-  "operator": {
-    "type": "regexp",
-    "operand": "dest.ip",
-    "data": "${LOOPBACK_NO_DOCKER_DNS_REGEX}",
-    "sensitive": false
-  }
-}
-EOF
+jq -n \
+    --arg ts "${RULE_TS}" \
+    --arg rx "${LOOPBACK_NO_DOCKER_DNS_REGEX}" \
+    '{
+      created: $ts,
+      updated: $ts,
+      name: "000-allow-loopback",
+      description: "Consenti traffico loopback interno (127.0.0.0/8 escluso il proxy DNS esterno Docker 127.0.0.11)",
+      enabled: true,
+      precedence: true,
+      nolog: false,
+      action: "allow",
+      duration: "always",
+      operator: {
+        type: "regexp",
+        operand: "dest.ip",
+        data: $rx,
+        sensitive: false
+      }
+    }' > "${RULES_DIR}/000-allow-loopback.json"
 
 # 4. Gestione AUTO_DNS: consente la porta 53 ESCLUSIVAMENTE verso i nameserver di sistema (/etc/resolv.conf),
 #    impedendo esfiltrazione dati / reverse shell TCP o UDP su porta 53 verso server esterni arbitrari!
@@ -109,39 +117,31 @@ if [ "${AUTO_DNS:-1}" = "1" ]; then
         DNS_OP_TYPE="regexp"
         DNS_OP_DATA="^($(printf '%s\n' "${RESOLVERS}" | sed 's/\./\\./g' | paste -sd'|' -))$"
     fi
-    cat <<EOF > "${RULES_DIR}/001-auto-dns.json"
-{
-  "created": "${RULE_TS}",
-  "updated": "${RULE_TS}",
-  "name": "001-auto-dns",
-  "description": "Consenti risoluzione DNS (porta 53) esclusivamente verso i nameserver di sistema",
-  "enabled": true,
-  "precedence": true,
-  "nolog": false,
-  "action": "allow",
-  "duration": "always",
-  "operator": {
-    "type": "list",
-    "operand": "list",
-    "data": "",
-    "sensitive": false,
-    "list": [
-      {
-        "type": "${DNS_OP_TYPE}",
-        "operand": "dest.ip",
-        "data": "${DNS_OP_DATA}",
-        "sensitive": false
-      },
-      {
-        "type": "simple",
-        "operand": "dest.port",
-        "data": "53",
-        "sensitive": false
-      }
-    ]
-  }
-}
-EOF
+    jq -n \
+        --arg ts "${RULE_TS}" \
+        --arg op_type "${DNS_OP_TYPE}" \
+        --arg op_data "${DNS_OP_DATA}" \
+        '{
+          created: $ts,
+          updated: $ts,
+          name: "001-auto-dns",
+          description: "Consenti risoluzione DNS (porta 53) esclusivamente verso i nameserver di sistema",
+          enabled: true,
+          precedence: true,
+          nolog: false,
+          action: "allow",
+          duration: "always",
+          operator: {
+            type: "list",
+            operand: "list",
+            data: "",
+            sensitive: false,
+            list: [
+              {type: $op_type, operand: "dest.ip", data: $op_data, sensitive: false},
+              {type: "simple", operand: "dest.port", data: "53", sensitive: false}
+            ]
+          }
+        }' > "${RULES_DIR}/001-auto-dns.json"
 else
     echo "[firewall] AUTO_DNS=0: anche ogni singola query DNS (incluso 127.0.0.11:53) richiede approvazione su OpenSnitch."
     rm -f "${RULES_DIR}/001-auto-dns.json"
@@ -213,39 +213,35 @@ write_env_endpoint_rule() {
     _op_type="$4"
     _target="$5"
     _port="$6"
-    cat <<EOF > "${RULES_DIR}/${_rule_name}.json"
-{
-  "created": "${RULE_TS}",
-  "updated": "${RULE_TS}",
-  "name": "${_rule_name}",
-  "description": "${_desc}",
-  "enabled": true,
-  "precedence": true,
-  "nolog": false,
-  "action": "allow",
-  "duration": "always",
-  "operator": {
-    "type": "list",
-    "operand": "list",
-    "data": "",
-    "sensitive": false,
-    "list": [
-      {
-        "type": "${_op_type}",
-        "operand": "${_operand}",
-        "data": "${_target}",
-        "sensitive": false
-      },
-      {
-        "type": "simple",
-        "operand": "dest.port",
-        "data": "${_port}",
-        "sensitive": false
-      }
-    ]
-  }
-}
-EOF
+    jq -n \
+        --arg ts "${RULE_TS}" \
+        --arg name "${_rule_name}" \
+        --arg desc "${_desc}" \
+        --arg op_type "${_op_type}" \
+        --arg operand "${_operand}" \
+        --arg target "${_target}" \
+        --arg port "${_port}" \
+        '{
+          created: $ts,
+          updated: $ts,
+          name: $name,
+          description: $desc,
+          enabled: true,
+          precedence: true,
+          nolog: false,
+          action: "allow",
+          duration: "always",
+          operator: {
+            type: "list",
+            operand: "list",
+            data: "",
+            sensitive: false,
+            list: [
+              {type: $op_type, operand: $operand, data: $target, sensitive: false},
+              {type: "simple", operand: "dest.port", data: $port, sensitive: false}
+            ]
+          }
+        }' > "${RULES_DIR}/${_rule_name}.json"
 }
 
 SEEN_ENDPOINTS=" "
