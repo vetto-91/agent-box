@@ -55,7 +55,7 @@ Opzioni:
   --no-clipboard                        Disabilita la sincronizzazione clipboard host <-> Docker
   --fw-profile <profilo>                Importa/attiva un profilo regole OpenSnitch da ./opensnitch-profiles:
                                           interattivo | disabilitato | solo-lan | solo-lan-ia |
-                                          solo-internet | solo-provider-ia | solo-443-ipv4
+                                          solo-internet | solo-provider-ia | solo-443-ipv4 | solo-api-ia
   -h, --help                            Mostra questo messaggio
 EOF
 }
@@ -277,6 +277,9 @@ resolve_opensnitch_profile() {
         6|solo-443-ipv4|443-ipv4|443|only-443-ipv4|6-solo-443-ipv4)
             printf '6-solo-443-ipv4'
             ;;
+        7|solo-api-ia|strict-ia|solo-api-ia-stretto|7-solo-api-ia-stretto)
+            printf '7-solo-api-ia-stretto'
+            ;;
         *)
             if [ -d "${SCRIPT_DIR}/opensnitch-profiles/${req}" ]; then
                 printf '%s' "${req}"
@@ -399,13 +402,20 @@ detect_user_and_display() {
         "${SCRIPT_DIR}/opensnitch/socket" \
         "${RUNTIME_DIR}" \
         "${RUNTIME_DIR}/audio" \
+        "${RUNTIME_DIR}/ipc" \
         "${RUNTIME_DIR}/x11-isolated"
     chmod 0700 "${SCRIPT_DIR}/opensnitch/socket" 2>/dev/null || true
-    chmod 0700 "${RUNTIME_DIR}" 2>/dev/null || true
+    chmod 0700 "${RUNTIME_DIR}" "${RUNTIME_DIR}/audio" "${RUNTIME_DIR}/ipc" 2>/dev/null || true
     chmod 1777 "${RUNTIME_DIR}/x11-isolated" 2>/dev/null || true
-    # Pre-crea i FIFO audio una sola volta così opensnitch-ui e agent condividono sempre lo stesso inode
-    [ -p "${RUNTIME_DIR}/audio/playback.fifo" ] || { rm -f "${RUNTIME_DIR}/audio/playback.fifo"; mkfifo "${RUNTIME_DIR}/audio/playback.fifo"; }
-    [ -p "${RUNTIME_DIR}/audio/capture.fifo" ] || { rm -f "${RUNTIME_DIR}/audio/capture.fifo"; mkfifo "${RUNTIME_DIR}/audio/capture.fifo"; }
+    # Pre-crea i FIFO audio una sola volta (rifiuta e ricrea se qualcuno avesse messo un symlink/file regolare)
+    if [ -L "${RUNTIME_DIR}/audio/playback.fifo" ] || [ ! -p "${RUNTIME_DIR}/audio/playback.fifo" ]; then
+        rm -f "${RUNTIME_DIR}/audio/playback.fifo"
+        mkfifo "${RUNTIME_DIR}/audio/playback.fifo"
+    fi
+    if [ -L "${RUNTIME_DIR}/audio/capture.fifo" ] || [ ! -p "${RUNTIME_DIR}/audio/capture.fifo" ]; then
+        rm -f "${RUNTIME_DIR}/audio/capture.fifo"
+        mkfifo "${RUNTIME_DIR}/audio/capture.fifo"
+    fi
     chmod 0600 "${RUNTIME_DIR}/audio/playback.fifo" "${RUNTIME_DIR}/audio/capture.fifo" 2>/dev/null || true
 
     # Inizializza ./hosts modificabile se non esiste ancora
@@ -425,13 +435,13 @@ EOF
     if [ "${need_chown}" -eq 1 ]; then
         echo "[agent-box] Allineamento permessi cartelle locali a ${HOST_USER} (${PUID}:${PGID})..."
         if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-            chown -R "${PUID}:${PGID}" \
+            chown -Rh "${PUID}:${PGID}" \
                 "${SCRIPT_DIR}/agent-home" \
                 "${SCRIPT_DIR}/opensnitch/ui-config" \
                 "${SCRIPT_DIR}/opensnitch/socket" \
                 "${RUNTIME_DIR}" \
                 "${SCRIPT_DIR}/hosts" 2>/dev/null || true
-            chmod 0700 "${SCRIPT_DIR}/opensnitch/socket" 2>/dev/null || true
+            chmod 0700 "${SCRIPT_DIR}/opensnitch/socket" "${RUNTIME_DIR}" 2>/dev/null || true
         else
             local helper_img=""
             for candidate_img in agent-box-firewall:local agent-box-ui:local ubuntu:26.04; do
@@ -441,10 +451,14 @@ EOF
                 fi
             done
             if [ -n "${helper_img}" ]; then
+                # Sicurezza anti-symlink: monta SOLO le singole cartelle dati (mai SCRIPT_DIR intero) e usa chown -Rh
                 docker run --rm -u 0:0 \
-                    -v "${SCRIPT_DIR}:/fix" \
+                    -v "${SCRIPT_DIR}/agent-home:/fix/agent-home" \
+                    -v "${SCRIPT_DIR}/opensnitch/ui-config:/fix/ui-config" \
+                    -v "${SCRIPT_DIR}/opensnitch/socket:/fix/socket" \
+                    -v "${RUNTIME_DIR}:/fix/runtime" \
                     --entrypoint /bin/sh "${helper_img}" -c \
-                    "chown -R ${PUID}:${PGID} /fix/agent-home /fix/opensnitch/ui-config /fix/opensnitch/socket /fix/.runtime /fix/hosts 2>/dev/null || true; chmod 0700 /fix/opensnitch/socket /fix/.runtime 2>/dev/null || true"
+                    "chown -Rh ${PUID}:${PGID} /fix/agent-home /fix/ui-config /fix/socket /fix/runtime 2>/dev/null || true; chmod 0700 /fix/socket /fix/runtime 2>/dev/null || true"
             fi
         fi
     fi
@@ -540,9 +554,29 @@ ensure_images_match_user() {
     fi
 }
 
-# ==============================================================================
-# 3. GENERAZIONE OVERRIDE RUNTIME (VOLUMI, GPU/iGPU, DISPLAY X11/WAYLAND)
-# ==============================================================================
+validate_safe_host_mount() {
+    local raw_path="$1"
+    local label="$2"
+    local resolved
+    resolved="$(realpath -m "${raw_path}")"
+
+    # Blocca categoricamente socket Docker, rootfs host, directory di sistema, segreti utente e directory interna di agent-box
+    case "${resolved}" in
+        /|/home|/root|/root/*|/etc|/etc/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/boot|/boot/*|/run|/run/*|/var/run|/var/run/*|/var/lib/docker|/var/lib/docker/*|*/docker.sock)
+            echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile montare '${resolved}' (${label}) nella sandbox!" >&2
+            exit 1
+            ;;
+        "${HOST_HOME}"|"${HOST_HOME}/.ssh"|"${HOST_HOME}/.ssh/"*|"${HOST_HOME}/.gnupg"|"${HOST_HOME}/.gnupg/"*|"${HOST_HOME}/.aws"|"${HOST_HOME}/.aws/"*|"${HOST_HOME}/.kube"|"${HOST_HOME}/.kube/"*|"${HOST_HOME}/.config/gh"|"${HOST_HOME}/.config/gh/"*)
+            echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile esporre '${resolved}' (${label}) alla sandbox (contiene dati personali o credenziali dell'host)!" >&2
+            echo "[agent-box]    Monta solo una specifica sottocartella di progetto." >&2
+            exit 1
+            ;;
+        "${SCRIPT_DIR}"|"${SCRIPT_DIR}/.env"|"${SCRIPT_DIR}/.git"|"${SCRIPT_DIR}/.git/"*|"${SCRIPT_DIR}/opensnitch"|"${SCRIPT_DIR}/opensnitch/"*|"${SCRIPT_DIR}/.runtime"|"${SCRIPT_DIR}/.runtime/"*|"${SCRIPT_DIR}/firewall"|"${SCRIPT_DIR}/firewall/"*|"${SCRIPT_DIR}/ui"|"${SCRIPT_DIR}/ui/"*|"${SCRIPT_DIR}/agent"|"${SCRIPT_DIR}/agent/"*)
+            echo "[agent-box] 🛑 BLOCCO SICUREZZA: impossibile montare '${resolved}' (${label}) dentro l'agente (protezione integrità sandbox/firewall)!" >&2
+            exit 1
+            ;;
+    esac
+}
 generate_runtime_override() {
     local gpu_mode="$1"
     local display_mode="$2"
@@ -776,11 +810,13 @@ generate_runtime_override() {
                 echo "[agent-box] ATTENZIONE: volume non valido '${vspec}' (formato atteso host:container[:ro|rw])" >&2
                 continue
             fi
-            # Espandi ~
             if [[ "${host_p}" == "~/"* ]]; then
                 host_p="${HOST_HOME}/${host_p#~/}"
+            elif [ "${host_p}" = "~" ]; then
+                host_p="${HOST_HOME}"
             fi
             host_p="$(realpath -m "${host_p}")"
+            validate_safe_host_mount "${host_p}" "volume extra"
             if [ ! -e "${host_p}" ]; then
                 mkdir -p "${host_p}"
             fi
@@ -790,6 +826,11 @@ generate_runtime_override() {
                 vol_lines+=("${host_p}:${cont_p}:rw")
             fi
         done
+
+        # Espone il FIFO del microfono (in sola lettura) SOLO quando l'utente ha abilitato esplicitamente --mic / AGENT_MIC=1
+        if [ "${enable_mic}" -eq 1 ]; then
+            vol_lines+=("${RUNTIME_DIR}/audio/capture.fifo:/run/agent-audio/capture.fifo:ro")
+        fi
 
         if [ "${use_xephyr}" -eq 1 ]; then
             vol_lines+=("${RUNTIME_DIR}/x11-isolated:/tmp/.X11-unix:ro")
@@ -883,30 +924,40 @@ EOF
 
 start_stack() {
     local target_dir="${1:-${SCRIPT_DIR}/workspace}"
+    export HOST_USER="${HOST_USER:-$(id -un)}"
+    export HOST_HOME="${HOST_HOME:-$(getent passwd "${HOST_USER}" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/${HOST_USER}}")}"
+    validate_safe_host_mount "${target_dir}" "WORKSPACE_DIR"
+    if [ "${#CLI_EXTRA_VOLUMES[@]}" -gt 0 ]; then
+        local _chk_v _chk_hp
+        for _chk_v in "${CLI_EXTRA_VOLUMES[@]}"; do
+            _chk_hp="${_chk_v%%:*}"
+            [[ "${_chk_hp}" == "~/"* ]] && _chk_hp="${HOST_HOME}/${_chk_hp#~/}"
+            [ "${_chk_hp}" = "~" ] && _chk_hp="${HOST_HOME}"
+            validate_safe_host_mount "${_chk_hp}" "volume extra (-v)"
+        done
+    fi
     require_docker_ready
     detect_user_and_display
+    validate_safe_host_mount "${target_dir}" "WORKSPACE_DIR"
     ensure_images_match_user
-
     if [ ! -e "${target_dir}" ]; then
         mkdir -p "${target_dir}"
     fi
     export WORKSPACE_DIR="$(realpath "${target_dir}")"
-    if [ "${WORKSPACE_DIR}" = "/" ] || [ "${WORKSPACE_DIR}" = "${HOST_HOME}" ] || [ "${WORKSPACE_DIR}" = "/home" ]; then
-        echo "[agent-box] ⚠️  ATTENZIONE SICUREZZA: stai montando '${WORKSPACE_DIR}' come /workspace!" >&2
-        echo "[agent-box]    Gli agenti vedranno tutti i file in quella directory. È fortemente consigliato montare solo una sottocartella di progetto." >&2
+    validate_safe_host_mount "${WORKSPACE_DIR}" "WORKSPACE_DIR"
+
+    # SICUREZZA CRITICA: /workspace è scrivibile dall'agente e può provenire da repo esterni non fidati.
+    # NESSUN file dentro /workspace (.agent-box.env) viene MAI letto dall'host per configurare volumi, rete o firewall!
+    if [ -f "${WORKSPACE_DIR}/.agent-box.env" ]; then
+        echo "[agent-box] ⚠️  SICUREZZA: '${WORKSPACE_DIR}/.agent-box.env' ignorato (la directory /workspace non può modificare permessi, volumi o regole firewall). Usa solo ${SCRIPT_DIR}/.env o i flag CLI." >&2
     fi
 
-    local project_env="${WORKSPACE_DIR}/.agent-box.env"
-
-    # Carica configurazioni (priorità: CLI > .agent-box.env del progetto > env shell > .env)
+    # Carica configurazioni ESCLUSIVAMENTE da fonti fidate sull'host (priorità: CLI > env shell > ./agent-box/.env)
     local host_cpus
     host_cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 
     local req_cpus="${AGENT_CPUS:-}"
     [ -z "${req_cpus}" ] && req_cpus="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_CPUS")"
-    local proj_cpus
-    proj_cpus="$(read_env_var "${project_env}" "AGENT_CPUS")"
-    [ -n "${proj_cpus}" ] && req_cpus="${proj_cpus}"
     [ -n "${CLI_CPUS}" ] && req_cpus="${CLI_CPUS}"
 
     if [ -z "${req_cpus}" ] || [ "${req_cpus}" = "all" ] || [ "${req_cpus}" = "ALL" ] || [ "${req_cpus}" = "0" ]; then
@@ -919,9 +970,6 @@ start_stack() {
 
     local mem_limit="${AGENT_MEM_LIMIT:-}"
     [ -z "${mem_limit}" ] && mem_limit="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_MEM_LIMIT")"
-    local proj_mem
-    proj_mem="$(read_env_var "${project_env}" "AGENT_MEM_LIMIT")"
-    [ -n "${proj_mem}" ] && mem_limit="${proj_mem}"
     [ -n "${CLI_RAM}" ] && mem_limit="${CLI_RAM}"
     mem_limit="${mem_limit:-8g}"
 
@@ -973,33 +1021,21 @@ start_stack() {
 
     local shm_size="${AGENT_SHM_SIZE:-}"
     [ -z "${shm_size}" ] && shm_size="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_SHM_SIZE")"
-    local proj_shm
-    proj_shm="$(read_env_var "${project_env}" "AGENT_SHM_SIZE")"
-    [ -n "${proj_shm}" ] && shm_size="${proj_shm}"
     shm_size="${shm_size:-512m}"
     export AGENT_SHM_SIZE="${shm_size}"
 
     local gpu_mode="${AGENT_GPU:-}"
     [ -z "${gpu_mode}" ] && gpu_mode="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_GPU")"
-    local proj_gpu
-    proj_gpu="$(read_env_var "${project_env}" "AGENT_GPU")"
-    [ -n "${proj_gpu}" ] && gpu_mode="${proj_gpu}"
     [ -n "${CLI_GPU}" ] && gpu_mode="${CLI_GPU}"
     gpu_mode="${gpu_mode:-auto}"
 
     local display_mode="${AGENT_DISPLAY_MODE:-}"
     [ -z "${display_mode}" ] && display_mode="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_DISPLAY_MODE")"
-    local proj_display
-    proj_display="$(read_env_var "${project_env}" "AGENT_DISPLAY_MODE")"
-    [ -n "${proj_display}" ] && display_mode="${proj_display}"
     [ -n "${CLI_DISPLAY_MODE}" ] && display_mode="${CLI_DISPLAY_MODE}"
     display_mode="${display_mode:-auto}"
 
     local screen_size="${AGENT_SCREEN_SIZE:-}"
     [ -z "${screen_size}" ] && screen_size="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_SCREEN_SIZE")"
-    local proj_screen
-    proj_screen="$(read_env_var "${project_env}" "AGENT_SCREEN_SIZE")"
-    [ -n "${proj_screen}" ] && screen_size="${proj_screen}"
     [ -n "${CLI_SCREEN_SIZE}" ] && screen_size="${CLI_SCREEN_SIZE}"
     screen_size="${screen_size:-auto}"
 
@@ -1018,33 +1054,21 @@ start_stack() {
 
     local fullscreen_mode="${AGENT_FULLSCREEN:-}"
     [ -z "${fullscreen_mode}" ] && fullscreen_mode="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_FULLSCREEN")"
-    local proj_fs
-    proj_fs="$(read_env_var "${project_env}" "AGENT_FULLSCREEN")"
-    [ -n "${proj_fs}" ] && fullscreen_mode="${proj_fs}"
     [ -n "${CLI_FULLSCREEN}" ] && fullscreen_mode="${CLI_FULLSCREEN}"
     export AGENT_FULLSCREEN="${fullscreen_mode:-0}"
 
     local audio_mode="${AGENT_AUDIO:-}"
     [ -z "${audio_mode}" ] && audio_mode="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_AUDIO")"
-    local proj_audio
-    proj_audio="$(read_env_var "${project_env}" "AGENT_AUDIO")"
-    [ -n "${proj_audio}" ] && audio_mode="${proj_audio}"
     [ -n "${CLI_AUDIO}" ] && audio_mode="${CLI_AUDIO}"
     audio_mode="${audio_mode:-1}"
 
     local mic_mode="${AGENT_MIC:-}"
     [ -z "${mic_mode}" ] && mic_mode="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_MIC")"
-    local proj_mic
-    proj_mic="$(read_env_var "${project_env}" "AGENT_MIC")"
-    [ -n "${proj_mic}" ] && mic_mode="${proj_mic}"
     [ -n "${CLI_MIC}" ] && mic_mode="${CLI_MIC}"
     mic_mode="${mic_mode:-0}"
 
     local clip_mode="${AGENT_CLIPBOARD:-}"
     [ -z "${clip_mode}" ] && clip_mode="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_CLIPBOARD")"
-    local proj_clip
-    proj_clip="$(read_env_var "${project_env}" "AGENT_CLIPBOARD")"
-    [ -n "${proj_clip}" ] && clip_mode="${proj_clip}"
     [ -n "${CLI_CLIPBOARD}" ] && clip_mode="${CLI_CLIPBOARD}"
     case "${clip_mode:-1}" in
         0|off|false|no|none) export AGENT_CLIPBOARD=0 ;;
@@ -1053,16 +1077,10 @@ start_stack() {
 
     local show_snitch_win="${OPENSNITCH_SHOW_MAIN_WINDOW:-}"
     [ -z "${show_snitch_win}" ] && show_snitch_win="$(read_env_var "${SCRIPT_DIR}/.env" "OPENSNITCH_SHOW_MAIN_WINDOW")"
-    local proj_snitch
-    proj_snitch="$(read_env_var "${project_env}" "OPENSNITCH_SHOW_MAIN_WINDOW")"
-    [ -n "${proj_snitch}" ] && show_snitch_win="${proj_snitch}"
     export OPENSNITCH_SHOW_MAIN_WINDOW="${show_snitch_win:-1}"
 
     local fw_profile="${OPENSNITCH_PROFILE:-}"
     [ -z "${fw_profile}" ] && fw_profile="$(read_env_var "${SCRIPT_DIR}/.env" "OPENSNITCH_PROFILE")"
-    local proj_fw_profile
-    proj_fw_profile="$(read_env_var "${project_env}" "OPENSNITCH_PROFILE")"
-    [ -n "${proj_fw_profile}" ] && fw_profile="${proj_fw_profile}"
     [ -n "${CLI_FW_PROFILE}" ] && fw_profile="${CLI_FW_PROFILE}"
     local fw_profile_applied=0
     if [ -n "${fw_profile}" ]; then
@@ -1070,30 +1088,23 @@ start_stack() {
         fw_profile_applied=1
     fi
 
-    # Esporta le impostazioni di rete da .env e <progetto>/.agent-box.env
-    # (priorità: shell env > .agent-box.env > .env) così firewall e agent sono sempre allineati
-    local net_var net_val proj_net_val
+    # Esporta le impostazioni di rete ESCLUSIVAMENTE da shell host o ./agent-box/.env
+    local net_var net_val
     for net_var in AUTO_DNS AUTO_ALLOW_ENV_ENDPOINTS AUTO_ALLOW_OLLAMA OLLAMA_HOST OLLAMA_API_BASE OLLAMA_HOSTS OLLAMA_PORT LOCAL_LLM_BASE_URL OPENAI_BASE_URL; do
         net_val="${!net_var:-}"
         if [ -z "${net_val}" ]; then
             net_val="$(read_env_var "${SCRIPT_DIR}/.env" "${net_var}")"
-            proj_net_val="$(read_env_var "${project_env}" "${net_var}")"
-            [ -n "${proj_net_val}" ] && net_val="${proj_net_val}"
         fi
         if [ -n "${net_val}" ]; then
             export "${net_var}=${net_val}"
         fi
     done
 
-    # Volumi extra (.env + .agent-box.env + CLI -v)
+    # Volumi extra (solo da .env host + CLI -v)
     local raw_vols=""
-    local env_vols proj_vols
+    local env_vols
     env_vols="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_EXTRA_VOLUMES")"
-    proj_vols="$(read_env_var "${project_env}" "AGENT_EXTRA_VOLUMES")"
     raw_vols="${AGENT_EXTRA_VOLUMES:-${env_vols}}"
-    if [ -n "${proj_vols}" ]; then
-        raw_vols="${raw_vols:+${raw_vols},}${proj_vols}"
-    fi
 
     local all_extra_vols=()
     if [ -n "${raw_vols}" ]; then
@@ -1112,9 +1123,6 @@ start_stack() {
     # Supporto opzionale per endpoint HTTPS locali con certificato self-signed senza CA in ./certs
     local tls_insecure="${AGENT_TLS_INSECURE:-}"
     [ -z "${tls_insecure}" ] && tls_insecure="$(read_env_var "${SCRIPT_DIR}/.env" "AGENT_TLS_INSECURE")"
-    local proj_tls
-    proj_tls="$(read_env_var "${project_env}" "AGENT_TLS_INSECURE")"
-    [ -n "${proj_tls}" ] && tls_insecure="${proj_tls}"
     if [ "${tls_insecure}" = "1" ]; then
         export NODE_TLS_REJECT_UNAUTHORIZED=0
     fi
@@ -1210,7 +1218,7 @@ run_security_audit() {
             echo "   [OK] Socket OpenSnitch invisibile all agente (nessuna auto-approvazione possibile)"
         fi
         echo ""
-        echo "5. Tentativo di uccidere opensnitchd dall agente (deve fallire con Operation not permitted):"
+        echo "5. Tentativo di uccidere o leggere /proc/environ di opensnitchd dall agente (deve fallire con EPERM/EACCES):"
         SNITCH_PID=$(pgrep -x opensnitchd || true)
         if [ -n "$SNITCH_PID" ]; then
             if kill -9 "$SNITCH_PID" 2>/dev/null; then
@@ -1218,8 +1226,39 @@ run_security_audit() {
             else
                 echo "   [OK] kill -9 su opensnitchd (PID $SNITCH_PID) bloccato dal kernel (EPERM)"
             fi
+            if cat "/proc/$SNITCH_PID/environ" >/dev/null 2>&1; then
+                echo "   [FAIL] L agente riesce a leggere /proc/$SNITCH_PID/environ!"
+            else
+                echo "   [OK] Lettura /proc/$SNITCH_PID/environ bloccata dal kernel (Permission denied)"
+            fi
         else
             echo "   [INFO] PID namespace isolato o opensnitchd non visibile"
+        fi
+        echo ""
+        echo "6. Verifica noexec su /tmp e invisibilità socket Docker / microfono:"
+        cp /bin/true /tmp/test_exec_bin 2>/dev/null || true
+        if /tmp/test_exec_bin 2>/dev/null; then
+            echo "   [FAIL] /tmp permette esecuzione di binari!"
+        else
+            echo "   [OK] Esecuzione binari in /tmp bloccata (noexec)"
+        fi
+        rm -f /tmp/test_exec_bin 2>/dev/null || true
+        if [ -e /var/run/docker.sock ] || [ -e /run/docker.sock ]; then
+            echo "   [FAIL] Socket Docker esposto dentro l agente!"
+        else
+            echo "   [OK] Socket Docker assente (nessun container escape via Docker daemon)"
+        fi
+        if [ "${AGENT_MIC:-0}" = "0" ]; then
+            if [ -e /run/agent-audio/capture.fifo ]; then
+                echo "   [FAIL] capture.fifo presente nonostante AGENT_MIC=0!"
+            else
+                echo "   [OK] Microfono fisicamente assente dal container (capture.fifo non montato)"
+            fi
+        fi
+        if rm -f /run/agent-audio/playback.fifo 2>/dev/null; then
+            echo "   [FAIL] playback.fifo rimovibile/sostituibile con symlink!"
+        else
+            echo "   [OK] playback.fifo protetto da rimozione/symlink replacement"
         fi
     '
     echo "=================================================================="
@@ -1478,8 +1517,9 @@ case "${CMD}" in
         dc exec agent agent-apt "$@"
         ;;
     fullscreen)
-        mkdir -p "${RUNTIME_DIR}/audio"
-        touch "${RUNTIME_DIR}/audio/toggle-fullscreen"
+        mkdir -p "${RUNTIME_DIR}/ipc"
+        rm -f "${RUNTIME_DIR}/ipc/toggle-fullscreen"
+        touch "${RUNTIME_DIR}/ipc/toggle-fullscreen"
         echo "[agent-box] Toggle schermo intero inviato a Agent-Box Virtual Monitor (:99)."
         ;;
     test-popup|popup)

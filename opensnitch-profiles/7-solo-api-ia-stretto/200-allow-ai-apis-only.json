@@ -1,0 +1,17 @@
+{
+  "created": "2026-01-01T00:00:00.000000Z",
+  "updated": "2026-01-01T00:00:00.000000Z",
+  "name": "200-allow-ai-apis-only",
+  "description": "Modalita stretta anti-esfiltrazione: consenti ESCLUSIVAMENTE le API/OAuth dei modelli IA (blocca con popup anche GitHub, npm, PyPI, HuggingFace, GCS, Cloud Run)",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "regexp",
+    "operand": "dest.host",
+    "data": "^((.+\\.)?(anthropic\\.com|anthropic\\.dev|claude\\.ai|claude\\.com|openai\\.com|chatgpt\\.com|oaistatic\\.com|oaiusercontent\\.com|x\\.ai|grok\\.com|gstatic\\.com|antigravity\\.google|google\\.dev|mistral\\.ai|mistral\\.dev|lechat\\.ai|openrouter\\.ai|opencode\\.ai|models\\.dev|deepseek\\.com|cohere\\.ai|cohere\\.com|groq\\.com|together\\.xyz|fireworks\\.ai|perplexity\\.ai|replicate\\.com)|(accounts|gemini|aistudio|makersuite|idx)\\.google\\.com|(generativelanguage|aiplatform|cloudcode-pa|oauth2)\\.googleapis\\.com)$",
+    "sensitive": false
+  }
+}

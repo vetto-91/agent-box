@@ -7,6 +7,7 @@ Wrapper PyQt5 per il monitor virtuale Xephyr (:99):
 """
 import ctypes
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -164,17 +165,20 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(50, self._sync_xephyr_size)
 
     def _check_fullscreen_toggle(self):
-        trigger = "/run/agent-audio/toggle-fullscreen"
-        if os.path.exists(trigger):
-            try:
-                os.remove(trigger)
-            except OSError:
-                pass
-            if self.isFullScreen():
-                self.showNormal()
-            else:
-                self.showFullScreen()
-            QtCore.QTimer.singleShot(150, self._sync_xephyr_size)
+        for trigger in ("/run/agent-ipc/toggle-fullscreen", "/run/agent-audio/toggle-fullscreen"):
+            if os.path.lexists(trigger):
+                is_valid = not os.path.islink(trigger) and os.path.isfile(trigger)
+                try:
+                    os.unlink(trigger)
+                except OSError:
+                    pass
+                if is_valid:
+                    if self.isFullScreen():
+                        self.showNormal()
+                    else:
+                        self.showFullScreen()
+                    QtCore.QTimer.singleShot(150, self._sync_xephyr_size)
+                    break
 
     def _xephyr_env(self):
         env = os.environ.copy()
@@ -237,6 +241,10 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
             return
         if self.xephyr_proc is None or self.xephyr_proc.poll() is not None:
             return
+        # Sicurezza anti-clipboard-hijacking: il container può aggiornare la clipboard dell'host
+        # ESCLUSIVAMENTE mentre l'utente ha il monitor virtuale attivo in primo piano.
+        if not self.isActiveWindow():
+            return
         try:
             res = subprocess.run(
                 [self.xclip_bin, "-selection", "clipboard", "-out"],
@@ -250,7 +258,9 @@ class XephyrHostWindow(QtWidgets.QMainWindow):
                 return
             if len(res.stdout) > 2 * 1024 * 1024:
                 return
-            text = res.stdout.decode("utf-8", errors="replace")
+            raw_text = res.stdout.decode("utf-8", errors="replace")
+            # Sanitizza caratteri di controllo invisibili / sequenze ANSI escape (anti-pastejacking)
+            text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw_text)
             if text and text != self._last_synced_clip:
                 self._last_synced_clip = text
                 self.host_clipboard.setText(text, QtGui.QClipboard.Clipboard)

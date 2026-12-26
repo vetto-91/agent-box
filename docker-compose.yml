@@ -51,7 +51,9 @@ services:
       - ./opensnitch/socket:/run/opensnitch:rw
       - ./opensnitch/ui-config:/home/snitch/.config/opensnitch:rw
       - ./opensnitch-profiles:/home/snitch/opensnitch-profiles:ro
-      - ./.runtime/audio:/run/agent-audio:rw
+      - ./.runtime/audio/playback.fifo:/run/agent-audio/playback.fifo:ro
+      - ./.runtime/audio/capture.fifo:/run/agent-audio/capture.fifo:rw
+      - ./.runtime/ipc:/run/agent-ipc:rw
       - ./.runtime/pulse-cookie:/tmp/.pulse-cookie:ro
       - ./ui/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
       - ./ui/opensnitch-launcher.py:/usr/local/bin/opensnitch-launcher.py:ro
@@ -89,6 +91,9 @@ services:
       - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+      - net.ipv6.conf.default.disable_ipv6=1
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
@@ -203,8 +208,10 @@ services:
       - ./certs:/etc/agent-box/certs:ro
       # Home persistente isolata (tutta dentro la cartella del progetto):
       - ./agent-home:/home/agent:rw
-      # Canale FIFO audio unidirezionale per playback con microfono isolato:
-      - ./.runtime/audio:/run/agent-audio:rw
+      # FIFO audio playback montato come singolo file (impossibile da sostituire con symlink; capture.fifo montato solo se AGENT_MIC=1):
+      - ./.runtime/audio/playback.fifo:/run/agent-audio/playback.fifo:rw
+      # Canale segnali UI innocui (toggle-fullscreen / start-xephyr, protetto da controlli anti-symlink):
+      - ./.runtime/ipc:/run/agent-ipc:rw
       # Script entrypoint, launcher GUI e gestore pacchetti rootless (sudo/apt) sempre allineati col repository:
       - ./agent/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
       - ./agent/agent-gui-launcher.sh:/usr/local/bin/agent-gui-launcher:ro
@@ -234,10 +241,14 @@ services:
     profiles:
       - ollama
     privileged: false
+    ipc: private
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
     volumes:
       - ./ollama-data:/root/.ollama:rw
     networks:

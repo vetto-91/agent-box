@@ -8,7 +8,7 @@ CUSTOM_HOSTS_FILE="/etc/agent-box/hosts"
 RULE_TS="2026-01-01T00:00:00.000000Z"
 mkdir -p "${RULES_DIR}" "${SOCKET_DIR}"
 
-echo "[firewall] Configurazione iptables Fail-Closed (nessun traffico senza OpenSnitch)..."
+echo "[firewall] Configurazione iptables Fail-Closed (0ms race window, nessun traffico senza OpenSnitch)..."
 
 # Seleziona il backend iptables funzionante (nft o legacy, per compatibilità tra kernel/distro diverse)
 IPT="iptables"
@@ -25,90 +25,138 @@ if ! "${IPT}" -t mangle -L >/dev/null 2>&1; then
     fi
 fi
 
-# 1. Blocca completamente IPv6 per evitare leak fuori da OpenSnitch IPv4 (se IPv6 è attivo sul kernel)
-if [ -e /proc/net/if_inet6 ] && "${IP6T}" -L >/dev/null 2>&1; then
-    "${IP6T}" -F
-    "${IP6T}" -X
-    "${IP6T}" -t mangle -F 2>/dev/null || true
-    "${IP6T}" -P INPUT DROP
-    "${IP6T}" -P FORWARD DROP
-    "${IP6T}" -P OUTPUT DROP
-    "${IP6T}" -A INPUT -i lo -j ACCEPT
-    "${IP6T}" -A OUTPUT -o lo -j ACCEPT
-else
-    echo "[firewall] IPv6 non attivo o ip6tables non disponibile sul kernel host: salto configurazione ip6tables."
+# 1. Blocca completamente IPv6 in modo Fail-Closed (evita qualsiasi leak fuori da OpenSnitch IPv4)
+if [ -e /proc/net/if_inet6 ]; then
+    # Tenta disabilitazione sysctl se non già applicata da Docker
+    sysctl -qw net.ipv6.conf.all.disable_ipv6=1 2>/dev/null || true
+    sysctl -qw net.ipv6.conf.default.disable_ipv6=1 2>/dev/null || true
+    if "${IP6T}" -L >/dev/null 2>&1; then
+        "${IP6T}" -F
+        "${IP6T}" -X
+        "${IP6T}" -t mangle -F 2>/dev/null || true
+        "${IP6T}" -t mangle -P OUTPUT DROP 2>/dev/null || true
+        "${IP6T}" -t mangle -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
+        "${IP6T}" -P INPUT DROP
+        "${IP6T}" -P FORWARD DROP
+        "${IP6T}" -P OUTPUT DROP
+        "${IP6T}" -A INPUT -i lo -j ACCEPT
+        "${IP6T}" -A OUTPUT -o lo -j ACCEPT
+    elif [ -s /proc/net/if_inet6 ] && grep -qv ' lo$' /proc/net/if_inet6 2>/dev/null; then
+        echo "[firewall] ERRORE CRITICO (Fail-Closed): IPv6 è attivo su un'interfaccia di rete ma ip6tables non è funzionante!"
+        exit 1
+    fi
 fi
 
-# 2. Configura IPv4 Fail-Closed
+# 2. Blocca IMMEDIATAMENTE IPv4 (0ms race window durante il bootstrap delle regole .env)
 "${IPT}" -F
 "${IPT}" -X
 "${IPT}" -t mangle -F
-
-# Policy di default su filter
 "${IPT}" -P INPUT DROP
 "${IPT}" -P FORWARD DROP
-"${IPT}" -P OUTPUT ACCEPT
+"${IPT}" -P OUTPUT DROP
 
 # INPUT: consenti loopback e connessioni già stabilite/approvate
 "${IPT}" -A INPUT -i lo -j ACCEPT
 "${IPT}" -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-# 3. Regola permanente OpenSnitch per traffico loopback (127.0.0.0/8)
+# OUTPUT temporaneo di bootstrap: consente SOLO a uid 0 (questo script nel firewall) le query DNS porta 53;
+# qualsiasi pacchetto dall'agente (UID non-root) è DROPPATO fin dal millisecondo zero.
+"${IPT}" -A OUTPUT -o lo -j ACCEPT
+"${IPT}" -A OUTPUT -m owner --uid-owner 0 -p udp --dport 53 -j ACCEPT
+"${IPT}" -A OUTPUT -m owner --uid-owner 0 -p tcp --dport 53 -j ACCEPT
+
+# Tronca eventuali connessioni conntrack preesistenti (es. dopo cambio profilo con ./agent-box.sh fw-profile)
+if command -v conntrack >/dev/null 2>&1; then
+    conntrack -F >/dev/null 2>&1 || true
+fi
+
+# 3. Regola permanente OpenSnitch per traffico loopback (127.0.0.0/8 ESCLUSO 127.0.0.11,
+#    che è il proxy DNS embedded di Docker verso l'esterno e va regolato da AUTO_DNS)
+LOOPBACK_NO_DOCKER_DNS_REGEX='^127\.(0\.0\.([0-9]|10|1[2-9]|[2-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])|0\.([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])|([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$'
 cat <<EOF > "${RULES_DIR}/000-allow-loopback.json"
 {
   "created": "${RULE_TS}",
   "updated": "${RULE_TS}",
   "name": "000-allow-loopback",
-  "description": "Consenti traffico loopback locale (127.0.0.0/8)",
+  "description": "Consenti traffico loopback interno (127.0.0.0/8 escluso il proxy DNS esterno Docker 127.0.0.11)",
   "enabled": true,
   "precedence": true,
   "nolog": false,
   "action": "allow",
   "duration": "always",
   "operator": {
-    "type": "network",
-    "operand": "dest.network",
-    "data": "127.0.0.0/8",
+    "type": "regexp",
+    "operand": "dest.ip",
+    "data": "${LOOPBACK_NO_DOCKER_DNS_REGEX}",
     "sensitive": false
   }
 }
 EOF
 
-# 4. Gestione AUTO_DNS (evita il doppio popup per la risoluzione DNS su porta 53)
+# 4. Gestione AUTO_DNS: consente la porta 53 ESCLUSIVAMENTE verso i nameserver di sistema (/etc/resolv.conf),
+#    impedendo esfiltrazione dati / reverse shell TCP o UDP su porta 53 verso server esterni arbitrari!
 if [ "${AUTO_DNS:-1}" = "1" ]; then
-    echo "[firewall] AUTO_DNS=1 attivo: creazione regola OpenSnitch per consentire query DNS (porta 53)."
+    RESOLVERS="$(awk '/^[[:space:]]*nameserver[[:space:]]+/ {print $2}' /etc/resolv.conf 2>/dev/null | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$' | awk '!seen[$0]++' || true)"
+    if [ -z "${RESOLVERS}" ]; then
+        RESOLVERS="127.0.0.11"
+    fi
+    RES_COUNT="$(printf '%s\n' "${RESOLVERS}" | wc -l | tr -d ' ')"
+    echo "[firewall] AUTO_DNS=1 attivo: consentito DNS (porta 53) SOLO verso resolver di sistema ($(printf '%s' "${RESOLVERS}" | paste -sd',' -))."
+    if [ "${RES_COUNT}" -eq 1 ]; then
+        DNS_OP_TYPE="simple"
+        DNS_OP_DATA="${RESOLVERS}"
+    else
+        DNS_OP_TYPE="regexp"
+        DNS_OP_DATA="^($(printf '%s\n' "${RESOLVERS}" | sed 's/\./\\./g' | paste -sd'|' -))$"
+    fi
     cat <<EOF > "${RULES_DIR}/001-auto-dns.json"
 {
   "created": "${RULE_TS}",
   "updated": "${RULE_TS}",
   "name": "001-auto-dns",
-  "description": "Consenti risoluzione DNS (porta 53)",
+  "description": "Consenti risoluzione DNS (porta 53) esclusivamente verso i nameserver di sistema",
   "enabled": true,
   "precedence": true,
   "nolog": false,
   "action": "allow",
   "duration": "always",
   "operator": {
-    "type": "simple",
-    "operand": "dest.port",
-    "data": "53",
-    "sensitive": false
+    "type": "list",
+    "operand": "list",
+    "data": "",
+    "sensitive": false,
+    "list": [
+      {
+        "type": "${DNS_OP_TYPE}",
+        "operand": "dest.ip",
+        "data": "${DNS_OP_DATA}",
+        "sensitive": false
+      },
+      {
+        "type": "simple",
+        "operand": "dest.port",
+        "data": "53",
+        "sensitive": false
+      }
+    ]
   }
 }
 EOF
 else
-    echo "[firewall] AUTO_DNS=0: anche le singole query DNS richiederanno approvazione su OpenSnitch."
+    echo "[firewall] AUTO_DNS=0: anche ogni singola query DNS (incluso 127.0.0.11:53) richiede approvazione su OpenSnitch."
     rm -f "${RULES_DIR}/001-auto-dns.json"
 fi
 
 # 5. Regole ad-hoc prioritarie (010..019, precedence: true) per gli endpoint di rete
-#    configurati in .env / .agent-box.env (OLLAMA_HOST, OLLAMA_API_BASE, LOCAL_LLM_BASE_URL, OPENAI_BASE_URL).
-#    Vengono valutate PRIMA delle regole di profilo (100-deny-lan-*, 200-*, 999-deny-*):
-#    se un profilo blocca la LAN ma Ollama/LLM è in LAN, apre SOLO quell'IP/host e quella porta.
+#    configurati in .env (OLLAMA_HOST, OLLAMA_API_BASE, OLLAMA_HOSTS, LOCAL_LLM_BASE_URL, OPENAI_BASE_URL).
 rm -f "${RULES_DIR}"/002-allow-ollama.json "${RULES_DIR}"/01*-allow-env-*.json
 
 is_ipv4() {
     printf '%s\n' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+}
+
+is_safe_hostname() {
+    printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9._-]+$'
 }
 
 resolve_ipv4_list() {
@@ -207,7 +255,6 @@ add_env_endpoint_rules() {
     _raw_url="$3"
     _default_port="$4"
 
-    # Trim spazi
     _url="$(printf '%s' "${_raw_url}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     [ -n "${_url}" ] || return 0
 
@@ -228,17 +275,15 @@ add_env_endpoint_rules() {
             ;;
     esac
 
-    # Rimuovi path, query, fragment e credenziali eventuali
     _authority="${_rest%%/*}"
     _authority="${_authority%%\?*}"
     _authority="${_authority%%\#*}"
     _authority="${_authority##*@}"
     [ -n "${_authority}" ] || return 0
 
-    # Ignora IPv6 bracketed (IPv6 è bloccato a livello ip6tables)
     case "${_authority}" in
         \[*)
-            echo "[firewall] AVVISO: endpoint ${_label} '${_raw_url}' usa IPv6 (bloccato da ip6tables), salto regola."
+            echo "[firewall] AVVISO: endpoint ${_label} '${_raw_url}' usa IPv6 (bloccato), salto regola."
             return 0
             ;;
     esac
@@ -262,15 +307,15 @@ add_env_endpoint_rules() {
         fi
     fi
 
-    # Validazione base host e porta numerica
-    if [ -z "${_host}" ] || ! printf '%s\n' "${_port}" | grep -Eq '^[0-9]{1,5}$'; then
-        echo "[firewall] AVVISO: impossibile parsare endpoint ${_label} '${_raw_url}', salto regola."
+    # Validazione rigorosa host (solo caratteri DNS/IP validi, zero JSON/regex injection) e porta
+    if [ -z "${_host}" ] || ! is_safe_hostname "${_host}" || ! printf '%s\n' "${_port}" | grep -Eq '^[0-9]{1,5}$' || [ "${_port}" -lt 1 ] || [ "${_port}" -gt 65535 ]; then
+        echo "[firewall] AVVISO: endpoint ${_label} non valido ('${_raw_url}'), salto regola."
         return 0
     fi
 
-    # Loopback è già consentito da 000-allow-loopback
+    # Loopback interno è già consentito da 000-allow-loopback
     case "${_host}" in
-        localhost|127.*)
+        localhost|127.0.0.1)
             return 0
             ;;
     esac
@@ -286,32 +331,30 @@ add_env_endpoint_rules() {
     if is_ipv4 "${_host}"; then
         write_env_endpoint_rule \
             "${_prefix}-ip" \
-            "Priorità .env (${_label}): consenti ${_host}:${_port}" \
+            "Priorita .env (${_label}): consenti ${_host}:${_port}" \
             "dest.ip" "simple" "${_host}" "${_port}"
         echo "[firewall] Regola prioritaria .env (${_label}): consenti IP ${_host}:${_port}"
     else
-        # 1) Regola su dest.host (match su risoluzioni DNS dinamiche/CDN)
         write_env_endpoint_rule \
             "${_prefix}-host" \
-            "Priorità .env (${_label}): consenti host ${_host}:${_port}" \
+            "Priorita .env (${_label}): consenti host ${_host}:${_port}" \
             "dest.host" "simple" "${_host}" "${_port}"
         echo "[firewall] Regola prioritaria .env (${_label}): consenti host ${_host}:${_port}"
 
-        # 2) Regola su dest.ip risolto (fondamentale per /etc/hosts, host.docker.internal, ./hosts)
         _ips="$(resolve_ipv4_list "${_host}")"
         if [ -n "${_ips}" ]; then
             _ip_count="$(printf '%s\n' "${_ips}" | wc -l | tr -d ' ')"
             if [ "${_ip_count}" -eq 1 ]; then
                 write_env_endpoint_rule \
                     "${_prefix}-ip" \
-                    "Priorità .env (${_label}): consenti ${_host} -> ${_ips}:${_port}" \
+                    "Priorita .env (${_label}): consenti ${_host} -> ${_ips}:${_port}" \
                     "dest.ip" "simple" "${_ips}" "${_port}"
                 echo "[firewall] Regola prioritaria .env (${_label}): consenti IP risolto ${_ips}:${_port} (${_host})"
             else
                 _ip_regex="^($(printf '%s\n' "${_ips}" | sed 's/\./\\./g' | paste -sd'|' -))$"
                 write_env_endpoint_rule \
                     "${_prefix}-ip" \
-                    "Priorità .env (${_label}): consenti ${_host} -> IP risolti:${_port}" \
+                    "Priorita .env (${_label}): consenti ${_host} -> IP risolti:${_port}" \
                     "dest.ip" "regexp" "${_ip_regex}" "${_port}"
                 echo "[firewall] Regola prioritaria .env (${_label}): consenti IP risolti (${_ip_count}) per ${_host}:${_port}"
             fi
@@ -349,8 +392,6 @@ if [ "${AUTO_ALLOW_ENV_ENDPOINTS:-1}" = "1" ]; then
     DEFAULT_OLLAMA_PORT="${OLLAMA_PORT:-11434}"
     DEFAULT_OLLAMA_URL="http://host.docker.internal:${DEFAULT_OLLAMA_PORT}"
 
-    # Per Ollama: crea sempre la regola ad-hoc (IP/host + porta) se AUTO_ALLOW_OLLAMA=1
-    # OPPURE se l'utente ha configurato un endpoint Ollama personalizzato in .env
     if [ -n "${OLLAMA_HOST:-}" ]; then
         if [ "${AUTO_ALLOW_OLLAMA:-1}" = "1" ] || [ "${OLLAMA_HOST}" != "${DEFAULT_OLLAMA_URL}" ]; then
             add_env_endpoint_list "010-allow-env-ollama" "OLLAMA_HOST" "${OLLAMA_HOST}" "${DEFAULT_OLLAMA_PORT}"
@@ -372,18 +413,22 @@ if [ "${AUTO_ALLOW_ENV_ENDPOINTS:-1}" = "1" ]; then
     fi
 fi
 
-# 6. Attiva MANGLE OUTPUT Fail-Closed (DOPO l'eventuale risoluzione DNS degli endpoint .env)
+# 6. Attiva MANGLE OUTPUT Fail-Closed e rimuove le regole temporanee di bootstrap DNS su filter OUTPUT
 # Anche se opensnitchd non è ancora partito, crasha o rimuove la sua regola NFQUEUE,
-# nessun pacchetto NEW può uscire perché la policy della catena è DROP.
+# nessun pacchetto NEW può uscire perché la policy della catena mangle OUTPUT è DROP.
 "${IPT}" -t mangle -P OUTPUT DROP
-"${IPT}" -t mangle -A OUTPUT -o lo -j ACCEPT
+# Non esentare tutto -o lo in mangle OUTPUT: 127.0.0.11:53 (Docker DNS) transita su lo prima del DNAT
+# e DEVE passare da NFQUEUE/OpenSnitch così AUTO_DNS=0 può intercettare ogni singola query DNS!
+"${IPT}" -t mangle -A OUTPUT -o lo ! -d 127.0.0.11/32 -j ACCEPT
 "${IPT}" -t mangle -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-# Regola paracadute NFQUEUE (senza --queue-bypass) in fondo a mangle OUTPUT
 if ! "${IPT}" -t mangle -A OUTPUT -m conntrack --ctstate NEW -j NFQUEUE --queue-num 0; then
     echo "[firewall] ERRORE CRITICO: impossibile creare regola NFQUEUE --queue-num 0."
     echo "[firewall] Assicurati che il modulo kernel 'nfnetlink_queue' / 'xt_NFQUEUE' sia caricato sull'host (es. sudo modprobe nfnetlink_queue xt_NFQUEUE)."
     exit 1
 fi
+# Ora che mangle OUTPUT è in DROP + NFQUEUE, filter OUTPUT può passare ad ACCEPT
+"${IPT}" -F OUTPUT
+"${IPT}" -P OUTPUT ACCEPT
 
 echo "[firewall] Attesa avvio socket di opensnitch-ui (${SOCKET_PATH})..."
 WAIT_COUNT=0

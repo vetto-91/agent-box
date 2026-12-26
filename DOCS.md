@@ -79,7 +79,7 @@ Sintassi generale:
 | `--audio <on\|off\|1\|0>` / `--no-audio` | Abilita o disabilita l'uscita audio (default: `on`). |
 | `--mic [on\|off\|1\|0]` / `--no-mic` | Abilita o disabilita il microfono nel container (default: **disabilitato**, `0`). |
 | `--clipboard [on\|off\|1\|0]` / `--no-clipboard` | Abilita o disabilita la clipboard bidirezionale (solo testo) tra OS host e monitor virtuale Xephyr `:99` (default: `on`). |
-| `--fw-profile <profilo>` | Attiva uno dei profili di regole OpenSnitch presenti in `./opensnitch-profiles` (`interattivo`, `disabilitato`, `solo-lan`, `solo-lan-ia`, `solo-internet`, `solo-provider-ia`, `solo-443-ipv4`). |
+| `--fw-profile <profilo>` | Attiva uno dei profili di regole OpenSnitch presenti in `./opensnitch-profiles` (`interattivo`, `disabilitato`, `solo-lan`, `solo-lan-ia`, `solo-internet`, `solo-provider-ia`, `solo-443-ipv4`, `solo-api-ia`). |
 
 Se `cartella_progetto` viene omessa (o il primo argomento non è una directory esistente, es. `./agent-box.sh claude --version`), viene montata automaticamente la cartella `./workspace`.
 Quando esci da un agente specifico (`claude`, `codex`, `grok`, `agy`, `pi`, `gemini`, `opencode`, `aider`, `hermes`), **rimani automaticamente nella shell interattiva `bash` del container** in `/workspace` (digita `exit` per uscire dal container).
@@ -121,10 +121,10 @@ Quando esci da un agente specifico (`claude`, `codex`, `grok`, `agy`, `pi`, `gem
 
 ---
 
-## 5. Configurazione (`.env` e `.agent-box.env` per-progetto)
+## 5. Configurazione (`.env` sull'host)
 
-Tutte le opzioni sono configurabili nel file `.env` globale (vedi `.env.example` come riferimento) oppure, anche dopo la creazione del progetto, in un file `.agent-box.env` posizionato direttamente dentro la cartella del progetto (`<cartella_progetto>/.agent-box.env`).
-Ordine di priorità: **Opzioni CLI > `<cartella_progetto>/.agent-box.env` > variabili ambiente > `.env`**.
+Tutte le opzioni sono configurabili nel file `.env` globale (vedi `.env.example` come riferimento), invisibile e non modificabile dal container `agent`. *(Per sicurezza anti-escape, nessun file `.agent-box.env` presente dentro `/workspace` viene mai letto dall'host.)*
+Ordine di priorità: **Opzioni CLI > variabili ambiente shell host > `.env`**.
 
 ### Rete, Firewall, Risorse, GPU e GUI
 | Variabile | Default | Descrizione |
@@ -158,7 +158,8 @@ Tutti i profili sono salvati in `./opensnitch-profiles/<profilo>/*.json` e sono 
 | `3-solo-lan-con-provider-ia` | `solo-lan-ia` | Consente le reti LAN private e i domini/API dei provider IA, bloccando tutto il resto di Internet. |
 | `4-solo-internet-no-lan` | `solo-internet` | Blocca tutte le reti LAN private e consente Internet pubblica. |
 | `5-solo-provider-ia` | `solo-provider-ia` | Blocca tutte le reti LAN private e tutto il resto di Internet, consentendo solo i domini/API dei provider IA. |
-| `6-solo-443-ipv4` | `solo-443-ipv4` | Consente esclusivamente traffico sulla porta `443` verso indirizzi IPv4 (più DNS/loopback), bloccando ogni altra porta. |
+| `6-solo-443-ipv4` | `solo-443-ipv4` | Consente esclusivamente traffico sulla porta `443` verso indirizzi IPv4 (più DNS locale/loopback), bloccando ogni altra porta con popup. |
+| `7-solo-api-ia-stretto` | `solo-api-ia` | **Massimo anti-esfiltrazione**: consente esclusivamente gli endpoint API/OAuth di inferenza IA, bloccando con popup anche GitHub, npm, PyPI, HuggingFace, Cloud Run e GCS. |
 
 ### Modelli Locali e TLS Self-Signed
 | Variabile | Default | Descrizione |

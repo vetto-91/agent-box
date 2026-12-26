@@ -124,7 +124,7 @@ Quando esci da un agente specifico (`claude`, `codex`, `opencode`, ecc.), **rima
 | `OLLAMA_HOST` | `http://host.docker.internal:11434` | Indirizzo del server Ollama primario (host, LAN o container opzionale). Genera la regola prioritaria `010-allow-env-ollama-*` per il solo IP/host e porta configurati. |
 | `OLLAMA_HOSTS` | *(vuoto)* | Lista di server Ollama aggiuntivi contemporanei separati da `,` o `;` (es. `http://192.168.1.50:11434,http://192.168.1.51:11434`). Ogni server ottiene la sua regola OpenSnitch prioritaria dedicata e viene aggiunto in OpenCode/Pi. |
 | `AGENT_CPUS` | *(tutti)* | Core CPU assegnati al container `agent` (vuoto, `0` o `all` = tutti i core dell'host). |
-| `AGENT_EXTRA_VOLUMES` | *(vuoto)* | Volumi extra del progetto sul disco (`host:container[:ro\|rw]`, separati da `,` o `;`). Configurabile anche in `<cartella_progetto>/.agent-box.env`. |
+| `AGENT_EXTRA_VOLUMES` | *(vuoto)* | Volumi extra del progetto sul disco (`host:container[:ro\|rw]`, separati da `,` o `;`), validati contro l'esposizione di path sensibili dell'host. |
 | `AGENT_GPU` | `auto` | Accesso iGPU (`/dev/dri`, `/dev/kfd`) e GPU NVIDIA (`auto`, `all`, `igpu`, `nvidia`, `none`). |
 | `AGENT_DISPLAY_MODE` | `auto` | Finestre grafiche Wayland / XWayland / X11 per agenti e app del progetto (`auto`, `wayland`, `xwayland`, `x11`, `none`). |
 | `AGENT_AUDIO` | `1` | Abilita l'uscita audio per l'agente e le applicazioni del progetto (`0` o `--no-audio` per disabilitare). |

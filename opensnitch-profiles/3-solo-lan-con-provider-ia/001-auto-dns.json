@@ -2,16 +2,30 @@
   "created": "2026-01-01T00:00:00.000000Z",
   "updated": "2026-01-01T00:00:00.000000Z",
   "name": "001-auto-dns",
-  "description": "Consenti risoluzione DNS (porta 53)",
+  "description": "Consenti risoluzione DNS (porta 53) esclusivamente verso i resolver locali di sistema",
   "enabled": true,
   "precedence": true,
   "nolog": false,
   "action": "allow",
   "duration": "always",
   "operator": {
-    "type": "simple",
-    "operand": "dest.port",
-    "data": "53",
-    "sensitive": false
+    "type": "list",
+    "operand": "list",
+    "data": "",
+    "sensitive": false,
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "dest.ip",
+        "data": "^(127\\.0\\.0\\.11|127\\.0\\.0\\.53)$",
+        "sensitive": false
+      },
+      {
+        "type": "simple",
+        "operand": "dest.port",
+        "data": "53",
+        "sensitive": false
+      }
+    ]
   }
 }

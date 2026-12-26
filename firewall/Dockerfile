@@ -7,6 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     opensnitch \
     iptables \
+    conntrack \
     iproute2 \
     ca-certificates \
     procps \

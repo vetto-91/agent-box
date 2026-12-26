@@ -257,28 +257,26 @@ fi
 
 # 4c. OpenAI Codex (~/.codex/config.toml) - profilo "local" se LOCAL_LLM_BASE_URL è impostato
 if [ -n "${LOCAL_URL}" ] && { [ ! -f "${HOME}/.codex/config.toml" ] || [ "${AGENT_REGENERATE_LOCAL_CONFIG:-0}" = "1" ]; }; then
+    SAFE_LOCAL_NAME="$(printf '%s' "${LOCAL_NAME}" | tr -d '\"\\\r\n')"
+    SAFE_LOCAL_URL="$(printf '%s' "${LOCAL_URL}" | tr -d '\"\\\r\n')"
+    SAFE_LOCAL_MODEL="$(printf '%s' "${LOCAL_MODEL}" | tr -d '\"\\\r\n')"
     cat <<EOF > "${HOME}/.codex/config.toml"
 [model_providers.local]
-name = "${LOCAL_NAME}"
-base_url = "${LOCAL_URL}"
+name = "${SAFE_LOCAL_NAME}"
+base_url = "${SAFE_LOCAL_URL}"
 env_key = "LOCAL_LLM_API_KEY"
 
 [profiles.local]
 model_provider = "local"
-model = "${LOCAL_MODEL}"
+model = "${SAFE_LOCAL_MODEL}"
 EOF
 fi
 
 # 5. Avvio server PulseAudio isolato nel container (nessun accesso diretto al socket PulseAudio dell'host)
 if [ "${AGENT_AUDIO:-1}" = "1" ] && command -v pulseaudio >/dev/null 2>&1; then
     RUNTIME_USER_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    mkdir -p "${RUNTIME_USER_DIR}/pulse" /run/agent-audio 2>/dev/null || true
-    # Non rimuovere playback.fifo/capture.fifo se esistono già come FIFO: mantiene lo stesso inode condiviso con opensnitch-ui!
-    [ -p /run/agent-audio/playback.fifo ] || { rm -f /run/agent-audio/playback.fifo 2>/dev/null || true; mkfifo /run/agent-audio/playback.fifo 2>/dev/null || true; }
-    if [ "${AGENT_MIC:-0}" = "1" ]; then
-        [ -p /run/agent-audio/capture.fifo ] || { rm -f /run/agent-audio/capture.fifo 2>/dev/null || true; mkfifo /run/agent-audio/capture.fifo 2>/dev/null || true; }
-    fi
-    if [ ! -S "${RUNTIME_USER_DIR}/pulse/native" ]; then
+    mkdir -p "${RUNTIME_USER_DIR}/pulse" 2>/dev/null || true
+    if [ ! -S "${RUNTIME_USER_DIR}/pulse/native" ] && [ -p /run/agent-audio/playback.fifo ]; then
         PA_ARGS=(
             --daemonize=yes
             --disallow-exit=yes
@@ -288,7 +286,7 @@ if [ "${AGENT_AUDIO:-1}" = "1" ] && command -v pulseaudio >/dev/null 2>&1; then
             -L "module-native-protocol-unix auth-anonymous=1 socket=${RUNTIME_USER_DIR}/pulse/native"
             -L "module-pipe-sink file=/run/agent-audio/playback.fifo sink_name=agent_speaker format=s16le rate=48000 channels=2 use_system_clock_for_timing=yes"
         )
-        if [ "${AGENT_MIC:-0}" = "1" ]; then
+        if [ "${AGENT_MIC:-0}" = "1" ] && [ -p /run/agent-audio/capture.fifo ]; then
             PA_ARGS+=(-L "module-pipe-source file=/run/agent-audio/capture.fifo source_name=agent_mic format=s16le rate=48000 channels=1")
         fi
         PA_ARGS+=(-L "module-always-sink")
@@ -330,7 +328,7 @@ if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ] && [ -n "${DISPLAY:-}" ] && command -v
     <keybind key="A-Tab"><action name="NextWindow"/></keybind>
     <keybind key="A-F4"><action name="Close"/></keybind>
     <keybind key="A-F10"><action name="ToggleMaximize"/></keybind>
-    <keybind key="F11"><action name="Execute"><command>sh -c 'touch /run/agent-audio/toggle-fullscreen'</command></action></keybind>
+    <keybind key="F11"><action name="Execute"><command>sh -c 'rm -f /run/agent-ipc/toggle-fullscreen 2>/dev/null; touch /run/agent-ipc/toggle-fullscreen'</command></action></keybind>
     <keybind key="A-F11"><action name="ToggleFullscreen"/></keybind>
   </keyboard>
   <mouse>
@@ -378,7 +376,7 @@ EOF
     </item>
     <separator/>
     <item label="Schermo intero (F11)">
-      <action name="Execute"><command>sh -c 'touch /run/agent-audio/toggle-fullscreen'</command></action>
+      <action name="Execute"><command>sh -c 'rm -f /run/agent-ipc/toggle-fullscreen 2>/dev/null; touch /run/agent-ipc/toggle-fullscreen'</command></action>
     </item>
   </menu>
 </openbox_menu>

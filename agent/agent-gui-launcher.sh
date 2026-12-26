@@ -20,9 +20,10 @@ ensure_virtual_display() {
     if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display "${DISPLAY}" >/dev/null 2>&1; then
         return 0
     fi
-    if [ -d /run/agent-audio ]; then
+    if [ -d /run/agent-ipc ]; then
         echo "[agent-box] Monitor virtuale (${DISPLAY}) chiuso: riavvio automatico in corso..."
-        touch /run/agent-audio/start-xephyr 2>/dev/null || true
+        rm -f /run/agent-ipc/start-xephyr 2>/dev/null || true
+        touch /run/agent-ipc/start-xephyr 2>/dev/null || true
         local waited=0
         while [ "${waited}" -lt 30 ]; do
             if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ] && command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display "${DISPLAY}" >/dev/null 2>&1; then
