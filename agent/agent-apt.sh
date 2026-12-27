@@ -59,14 +59,24 @@ mkdir -p \
     "${SYSROOT}/usr/lib" \
     "${APT_TMP}/lists/partial" \
     "${APT_TMP}/cache/archives/partial" \
-    "${APT_CONF_DIR}"
+    "${APT_CONF_DIR}" \
+    "${APT_TMP}/preferences.d" \
+    "${APT_TMP}/trusted.gpg.d"
 
 # Copia le configurazioni apt escludendo docker-clean (che tenta rm in /var/cache/apt read-only)
+rm -f "${APT_CONF_DIR}/"*
 for conf in /etc/apt/apt.conf.d/*; do
     [ -f "${conf}" ] || continue
     bname="$(basename "${conf}")"
     [ "${bname}" = "docker-clean" ] && continue
+    [ "${bname}" = "99docker-sandbox" ] && continue
     cp -f "${conf}" "${APT_CONF_DIR}/${bname}" 2>/dev/null || true
+done
+for pref in /etc/apt/preferences.d/*; do
+    [ -f "${pref}" ] && cp -f "${pref}" "${APT_TMP}/preferences.d/$(basename "${pref}")" 2>/dev/null || true
+done
+for tr in /etc/apt/trusted.gpg.d/*; do
+    [ -f "${tr}" ] && cp -f "${tr}" "${APT_TMP}/trusted.gpg.d/$(basename "${tr}")" 2>/dev/null || true
 done
 
 # Evita il warning di duplicazione tra chatgpt.list e chatgpt.sources preparando una sources.list.d pulita
@@ -81,19 +91,35 @@ for src in /etc/apt/sources.list.d/*; do
     fi
     cp -f "${src}" "${APT_SOURCES_DIR}/${bname}"
 done
+if [ -f /etc/apt/sources.list ]; then
+    cp -f /etc/apt/sources.list "${APT_TMP}/sources.list"
+else
+    : > "${APT_TMP}/sources.list"
+fi
 
 if [ ! -f "${STATUS_FILE}" ]; then
     cp -f /var/lib/dpkg/status "${STATUS_FILE}"
 fi
 
+# Usa APT_CONFIG per reindirizzare Dir::Etc prima del caricamento iniziale di /etc/apt/apt.conf.d/docker-clean
+cat <<EOF > "${APT_TMP}/apt.conf"
+Dir::Etc "${APT_TMP}";
+Dir::Etc::sourcelist "sources.list";
+Dir::Etc::sourceparts "sources.list.d";
+Dir::Etc::Parts "apt.conf.d";
+Dir::Etc::preferencesparts "preferences.d";
+Dir::Etc::trustedparts "trusted.gpg.d";
+Dir::State::lists "${APT_TMP}/lists";
+Dir::State::status "${STATUS_FILE}";
+Dir::Cache "${APT_TMP}/cache";
+Dir::Cache::archives "${APT_TMP}/cache/archives";
+Dir::Log "${APT_TMP}";
+APT::Sandbox::User "$(id -un)";
+Debug::NoLocking "true";
+EOF
+export APT_CONFIG="${APT_TMP}/apt.conf"
+
 APT_OPTS=(
-    -o Dir::State::lists="${APT_TMP}/lists"
-    -o Dir::Cache="${APT_TMP}/cache"
-    -o Dir::Cache::archives="${APT_TMP}/cache/archives"
-    -o Dir::State::status="${STATUS_FILE}"
-    -o Dir::Etc::Parts="${APT_CONF_DIR}"
-    -o Dir::Etc::sourceparts="${APT_SOURCES_DIR}"
-    -o Dir::Log="${APT_TMP}"
     -o APT::Sandbox::User="$(id -un)"
     -o Debug::NoLocking=true
 )

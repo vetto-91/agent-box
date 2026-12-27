@@ -10,6 +10,10 @@ LABEL agentbox.uid="${PUID}" \
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+RUN printf 'APT::Sandbox::User "root";\n' > /etc/apt/apt.conf.d/99docker-sandbox && \
+    chmod 0644 /etc/apt/apt.conf.d/99docker-sandbox && \
+    chmod 1777 /tmp
+
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     python3-opensnitch-ui \
     qtwayland5 \

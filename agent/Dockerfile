@@ -12,6 +12,13 @@ LABEL agentbox.uid="${PUID}" \
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Compatibilità build Ubuntu 26.04 su host Docker più datati (es. Ubuntu 24.04 docker.io / overlay2 / libseccomp):
+# evita che il drop di privilegi verso _apt durante docker build fallisca la lettura dei keyring Signed-By (NO_PUBKEY),
+# mantenendo intatta al 100% la verifica crittografica OpenPGP (gpgv) di ogni repository.
+RUN printf 'APT::Sandbox::User "root";\n' > /etc/apt/apt.conf.d/99docker-sandbox && \
+    chmod 0644 /etc/apt/apt.conf.d/99docker-sandbox && \
+    chmod 1777 /tmp
+
 # 1. Aggiornamento security patch OS + strumenti base di sistema per agenti di coding
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     git \
@@ -108,15 +115,29 @@ RUN chmod +x /usr/local/bin/agent-tools-wrapper && \
     ln -sf /usr/local/bin/agent-tools-wrapper /usr/local/bin/vibe
 
 # 4c. Versioni GUI / Desktop degli agenti AI (Claude Desktop, ChatGPT/Codex App,
-#     OpenCode Desktop, Google Chrome App-Mode per Grok/Gemini/Aider GUI, Alacritty)
-COPY keyrings/ /usr/share/keyrings/
+#     OpenCode Desktop, Mistral Vibe Desktop, Firefox, Google Chrome App-Mode, Alacritty)
+#     Nota: copia i singoli file in /tmp (mai COPY directory sopra /usr/share/keyrings, che nel legacy builder
+#     di Ubuntu 24.04 altera i permessi della directory) e converte tutte le chiavi in formato binario OpenPGP (.gpg).
+COPY keyrings/claude-desktop-archive-keyring.asc keyrings/chatgpt-archive-keyring.gpg /tmp/agent-keyrings/
 RUN set -eux; \
-    chmod 0644 /usr/share/keyrings/claude-desktop-archive-keyring.asc /usr/share/keyrings/chatgpt-archive-keyring.gpg; \
-    echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" > /etc/apt/sources.list.d/claude-desktop.list; \
+    chmod 1777 /tmp; \
+    install -d -m 0755 /usr/share/keyrings /etc/apt/keyrings; \
+    gpg --batch --yes --dearmor -o /usr/share/keyrings/claude-desktop-archive-keyring.gpg /tmp/agent-keyrings/claude-desktop-archive-keyring.asc; \
+    cp -f /tmp/agent-keyrings/chatgpt-archive-keyring.gpg /usr/share/keyrings/chatgpt-archive-keyring.gpg; \
+    curl --proto '=https' --tlsv1.2 -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg | \
+        gpg --batch --yes --dearmor -o /usr/share/keyrings/packages.mozilla.org.gpg; \
+    rm -rf /tmp/agent-keyrings; \
+    chmod 0644 \
+        /usr/share/keyrings/claude-desktop-archive-keyring.gpg \
+        /usr/share/keyrings/chatgpt-archive-keyring.gpg \
+        /usr/share/keyrings/packages.mozilla.org.gpg; \
+    gpg --show-keys /usr/share/keyrings/claude-desktop-archive-keyring.gpg >/dev/null; \
+    gpg --show-keys /usr/share/keyrings/chatgpt-archive-keyring.gpg >/dev/null; \
+    gpg --show-keys /usr/share/keyrings/packages.mozilla.org.gpg >/dev/null; \
+    echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.gpg] https://downloads.claude.ai/claude-desktop/apt/stable stable main" > /etc/apt/sources.list.d/claude-desktop.list; \
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/chatgpt-archive-keyring.gpg] https://persistent.oaistatic.com/codex-app-prod/linux/deb stable main" > /etc/apt/sources.list.d/chatgpt.list; \
-    curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg -o /usr/share/keyrings/packages.mozilla.org.asc; \
-    chmod 0644 /usr/share/keyrings/packages.mozilla.org.asc; \
-    echo "deb [signed-by=/usr/share/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list; \
+    echo "deb [signed-by=/usr/share/keyrings/packages.mozilla.org.gpg] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list; \
+    chmod 0644 /etc/apt/sources.list.d/claude-desktop.list /etc/apt/sources.list.d/chatgpt.list /etc/apt/sources.list.d/mozilla.list; \
     printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
@@ -140,25 +161,31 @@ RUN set -eux; \
         libxrandr2 \
         fonts-dejavu-core \
         fonts-liberation; \
+    if [ -f /etc/apt/sources.list.d/chatgpt.sources ]; then \
+        rm -f /etc/apt/sources.list.d/chatgpt.list; \
+    fi; \
     ARCH="$(dpkg --print-architecture)"; \
     if [ "${ARCH}" = "amd64" ] || [ "${ARCH}" = "arm64" ]; then \
-        OPENCODE_DEB_URL="$(curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases?per_page=10 | jq -r --arg arch "${ARCH}" '[.[] | select(.prerelease == false and (.tag_name | startswith("v2.")))][0].assets[] | select(.name == "opencode-desktop-linux-" + $arch + ".deb") | .browser_download_url' 2>/dev/null | head -n 1)"; \
+        OPENCODE_DEB_URL="$(curl --proto '=https' --tlsv1.2 -fsSL https://api.github.com/repos/anomalyco/opencode/releases?per_page=10 | jq -r --arg arch "${ARCH}" '[.[] | select(.prerelease == false and (.tag_name | startswith("v2.")))][0].assets[] | select(.name == "opencode-desktop-linux-" + $arch + ".deb") | .browser_download_url' 2>/dev/null | head -n 1)"; \
         [ -n "${OPENCODE_DEB_URL}" ] || OPENCODE_DEB_URL="https://github.com/anomalyco/opencode/releases/latest/download/opencode-desktop-linux-${ARCH}.deb"; \
-        curl -fsSL -o /tmp/opencode-desktop.deb "${OPENCODE_DEB_URL}" && \
+        curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/opencode-desktop.deb "${OPENCODE_DEB_URL}" && \
         apt-get install -y --no-install-recommends /tmp/opencode-desktop.deb && \
         rm -f /tmp/opencode-desktop.deb; \
     fi; \
     if [ "${ARCH}" = "amd64" ]; then \
-        VIBE_DEB="$(curl -fsSL https://storage.googleapis.com/mistralai-ci-desktop-app/latest-linux.yml | awk '/url:.*-amd64-linux\.deb/{print $NF; exit}' 2>/dev/null || true)"; \
+        VIBE_DEB="$(curl --proto '=https' --tlsv1.2 -fsSL https://storage.googleapis.com/mistralai-ci-desktop-app/latest-linux.yml | awk '/url:.*-amd64-linux\.deb/{print $NF; exit}' 2>/dev/null || true)"; \
         if [ -n "${VIBE_DEB}" ]; then \
-            curl -fsSL -o /tmp/vibe-desktop.deb "https://storage.googleapis.com/mistralai-ci-desktop-app/${VIBE_DEB}" && \
+            curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/vibe-desktop.deb "https://storage.googleapis.com/mistralai-ci-desktop-app/${VIBE_DEB}" && \
             apt-get install -y --no-install-recommends /tmp/vibe-desktop.deb && \
             rm -f /tmp/vibe-desktop.deb; \
         fi; \
-        curl -fsSL -o /tmp/google-chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" && \
+        curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/google-chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" && \
         apt-get install -y --no-install-recommends /tmp/google-chrome.deb && \
         rm -f /tmp/google-chrome.deb; \
     fi; \
+    chmod 1777 /tmp; \
+    chmod 0755 /usr/share/keyrings /etc/apt/sources.list.d; \
+    chmod 0644 /usr/share/keyrings/* /etc/apt/sources.list.d/*; \
     rm -rf /var/lib/apt/lists/*
 
 # 4d. Policy anti-telemetria Firefox + voce .desktop + GNOME Keyring per Claude/Vibe Desktop e Rust + Cargo
@@ -202,7 +229,7 @@ RUN set -eux; \
     printf 'pcm.!default {\n    type pulse\n    fallback "sysdefault"\n}\nctl.!default {\n    type pulse\n    fallback "sysdefault"\n}\n' > /etc/asound.conf; \
     rm -rf /var/lib/apt/lists/*
 
-LABEL agentbox.gui="7"
+LABEL agentbox.gui="8"
 
 # 5. Crea utente non-root "agent" con UID/GID corrispondenti all'utente host
 RUN (userdel -r ubuntu 2>/dev/null || true) && \

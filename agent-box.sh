@@ -95,7 +95,7 @@ pkg_install_hint() {
     local family="$1"
     local dep="$2"
     case "${family}:${dep}" in
-        debian:docker)  printf 'sudo apt update && sudo apt install -y docker.io docker-compose-v2' ;;
+        debian:docker)  printf 'sudo apt update && sudo apt install -y docker.io docker-compose-v2 docker-buildx' ;;
         fedora:docker)  printf 'sudo dnf install -y docker docker-compose-plugin && sudo systemctl enable --now docker' ;;
         arch:docker)    printf 'sudo pacman -S --needed docker docker-compose && sudo systemctl enable --now docker' ;;
         suse:docker)    printf 'sudo zypper install -y docker docker-compose && sudo systemctl enable --now docker' ;;
@@ -165,6 +165,15 @@ check_host_dependencies() {
         echo " [FAIL] docker compose (plugin v2) non trovato (obbligatorio)"
         echo "        → $(pkg_install_hint "${family}" docker)"
         missing_req=$((missing_req + 1))
+    fi
+
+    # 2b. Docker Buildx / BuildKit (consigliato su Ubuntu 24.04 per evitare il legacy builder deprecato)
+    if command -v docker >/dev/null 2>&1 && docker buildx version >/dev/null 2>&1; then
+        echo " [OK]   docker buildx ($(docker buildx version 2>/dev/null | head -n 1))"
+    else
+        echo " [WARN] docker buildx non rilevato (consigliato su Ubuntu 24.04 per build multi-layer affidabili)"
+        echo "        → $(pkg_install_hint "${family}" docker)"
+        missing_opt=$((missing_opt + 1))
     fi
 
     # 3. Moduli kernel firewall Fail-Closed (NFQUEUE / iptables)
@@ -573,7 +582,7 @@ ensure_images_match_user() {
 
     if [ "${ui_uid}" != "${PUID}" ] || [ "${ui_base}" != "${expected_base}" ] || [ "${ui_ver}" != "6" ] || \
        [ "${agent_uid}" != "${PUID}" ] || [ "${agent_base}" != "${expected_base}" ] || \
-       [ "${agent_gui}" != "7" ] || [ "${fw_base}" != "${expected_base}" ]; then
+       [ "${agent_gui}" != "8" ] || [ "${fw_base}" != "${expected_base}" ]; then
         echo "[agent-box] Build automatico immagini Ubuntu 26.04 per ${HOST_USER} (UID=${PUID}, GID=${PGID})..."
         docker compose -f "${SCRIPT_DIR}/docker-compose.yml" build \
             --build-arg PUID="${PUID}" \
@@ -1677,6 +1686,7 @@ case "${CMD}" in
         ;;
     pull)
         require_docker_ready
+        detect_user_and_display
         local_prefix="${1:-${AGENT_BOX_IMAGE_PREFIX:-ghcr.io/vetto-91/}}"
         local_tag="${2:-${AGENT_BOX_IMAGE_TAG:-latest}}"
         case "${local_prefix}" in
@@ -1690,7 +1700,30 @@ case "${CMD}" in
             docker pull "${remote_img}"
             docker tag "${remote_img}" "agent-box-${svc}:local"
         done
-        echo "[agent-box] Immagini pronte e taggate come agent-box-{ui,firewall,agent}:local!"
+        # Se l'utente locale ha UID != 1000 (es. 1001), adatta istantaneamente le immagini scaricate senza ricompilare da zero
+        pulled_ui_uid="$(docker inspect -f '{{index .Config.Labels "agentbox.uid"}}' agent-box-ui:local 2>/dev/null || true)"
+        if [ -n "${pulled_ui_uid}" ] && [ "${pulled_ui_uid}" != "${PUID}" ]; then
+            echo "[agent-box] Adattamento rapido agent-box-ui:local per UID=${PUID}, GID=${PGID}..."
+            docker build -q -t agent-box-ui:local - <<EOF >/dev/null
+FROM agent-box-ui:local
+USER 0:0
+RUN groupmod -g ${PGID} -o snitch && usermod -u ${PUID} -g ${PGID} -o snitch && chown -R ${PUID}:${PGID} /run/opensnitch /home/snitch
+LABEL agentbox.uid="${PUID}" agentbox.gid="${PGID}"
+USER ${PUID}:${PGID}
+EOF
+        fi
+        pulled_agent_uid="$(docker inspect -f '{{index .Config.Labels "agentbox.uid"}}' agent-box-agent:local 2>/dev/null || true)"
+        if [ -n "${pulled_agent_uid}" ] && [ "${pulled_agent_uid}" != "${PUID}" ]; then
+            echo "[agent-box] Adattamento rapido agent-box-agent:local per UID=${PUID}, GID=${PGID}..."
+            docker build -q -t agent-box-agent:local - <<EOF >/dev/null
+FROM agent-box-agent:local
+USER 0:0
+RUN groupmod -g ${PGID} -o agent && usermod -u ${PUID} -g ${PGID} -o agent && chown -R ${PUID}:${PGID} /workspace /home/agent
+LABEL agentbox.uid="${PUID}" agentbox.gid="${PGID}"
+USER ${PUID}:${PGID}
+EOF
+        fi
+        echo "[agent-box] Immagini pronte e taggate come agent-box-{ui,firewall,agent}:local (UID=${PUID})!"
         ;;
     build)
         require_docker_ready
