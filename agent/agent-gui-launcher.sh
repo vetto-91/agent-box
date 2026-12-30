@@ -246,18 +246,35 @@ case "${APP_NAME}" in
         launch_webapp "mistral-vibe" "MistralVibe" "https://chat.mistral.ai" "$@"
         ;;
     agent-browser|browser|firefox-desktop|firefox-gui)
-        if [ -x /usr/bin/firefox ]; then
-            # Nel container sandboxato (cap_drop: ALL, AppArmor), disabilita il sandbox interno dei tab Firefox
-            # per evitare crash delle schede su Ubuntu 24.04/26.04 (l'isolamento è già garantito dal container + OpenSnitch)
-            export MOZ_DISABLE_CONTENT_SANDBOX=1
-            export MOZ_DISABLE_RDD_SANDBOX=1
-            export MOZ_DISABLE_GMP_SANDBOX=1
-            export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1
+        FIREFOX_BIN=""
+        for ff_cand in \
+            "${HOME}/.local/sysroot/usr/lib/firefox/firefox" \
+            /usr/bin/firefox; do
+            if [ -x "${ff_cand}" ]; then
+                FIREFOX_BIN="${ff_cand}"
+                break
+            fi
+        done
+        if [ -n "${FIREFOX_BIN}" ]; then
+            # Mantiene ATTIVA la sandbox interna Seccomp-BPF dei processi tab/RDD/GMP/socket di Firefox
+            # (doppio filtro Seccomp: Firefox Seccomp-BPF + container Docker cap_drop:ALL + OpenSnitch).
+            unset MOZ_DISABLE_CONTENT_SANDBOX MOZ_DISABLE_RDD_SANDBOX MOZ_DISABLE_GMP_SANDBOX MOZ_DISABLE_SOCKET_PROCESS_SANDBOX
             export MOZ_DBUS_REMOTE=1
             if [ "${AGENT_XEPHYR_ENABLED:-0}" = "1" ]; then
                 export MOZ_ENABLE_WAYLAND=0
             fi
-            exec /usr/bin/firefox "$@"
+            # Evita il falso avviso sui nested user_namespaces (intenzionalmente bloccati da Docker/AppArmor,
+            # mentre il filtro Seccomp-BPF delle schede di Firefox resta regolarmente attivo) anche su profili esistenti
+            if [ -d "${HOME}/.mozilla/firefox" ]; then
+                for ff_prof in "${HOME}/.mozilla/firefox"/*.default*; do
+                    if [ -d "${ff_prof}" ] && [ ! -L "${ff_prof}" ]; then
+                        if ! grep -q "security.sandbox.warn_unprivileged_namespaces" "${ff_prof}/user.js" 2>/dev/null; then
+                            printf 'user_pref("security.sandbox.warn_unprivileged_namespaces", false);\n' >> "${ff_prof}/user.js" 2>/dev/null || true
+                        fi
+                    fi
+                done
+            fi
+            exec "${FIREFOX_BIN}" "$@"
         elif command -v google-chrome-stable >/dev/null 2>&1; then
             exec google-chrome-stable \
                 "${COMMON_ELECTRON_FLAGS[@]}" \

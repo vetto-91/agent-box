@@ -188,9 +188,9 @@ RUN set -eux; \
     chmod 0644 /usr/share/keyrings/* /etc/apt/sources.list.d/*; \
     rm -rf /var/lib/apt/lists/*
 
-# 4d. Policy anti-telemetria Firefox + voce .desktop + GNOME Keyring per Claude/Vibe Desktop e Rust + Cargo
+# 4d. Policy anti-telemetria e sandbox container Firefox + voce .desktop
 RUN mkdir -p /etc/firefox/policies && \
-    printf '{\n  "policies": {\n    "DisableTelemetry": true,\n    "DisableFirefoxStudies": true,\n    "DisablePocket": true,\n    "DisableAppUpdate": true,\n    "DontCheckDefaultBrowser": true,\n    "OverrideFirstRunPage": "",\n    "OverridePostUpdatePage": "",\n    "UserMessaging": {\n      "WhatsNew": false,\n      "ExtensionRecommendations": false,\n      "FeatureRecommendations": false,\n      "SkipOnboarding": true\n    }\n  }\n}\n' > /etc/firefox/policies/policies.json && \
+    printf '{\n  "policies": {\n    "DisableTelemetry": true,\n    "DisableFirefoxStudies": true,\n    "DisablePocket": true,\n    "DisableAppUpdate": true,\n    "DontCheckDefaultBrowser": true,\n    "SkipTermsOfUse": true,\n    "OverrideFirstRunPage": "",\n    "OverridePostUpdatePage": "",\n    "Preferences": {\n      "security.sandbox.warn_unprivileged_namespaces": {\n        "Value": false,\n        "Status": "locked"\n      },\n      "datareporting.healthreport.uploadEnabled": {\n        "Value": false,\n        "Status": "locked"\n      },\n      "datareporting.policy.dataSubmissionEnabled": {\n        "Value": false,\n        "Status": "locked"\n      }\n    },\n    "UserMessaging": {\n      "WhatsNew": false,\n      "ExtensionRecommendations": false,\n      "FeatureRecommendations": false,\n      "SkipOnboarding": true\n    }\n  }\n}\n' > /etc/firefox/policies/policies.json && \
     printf '[Desktop Entry]\nType=Application\nName=Firefox\nComment=Browser Firefox isolato (Agent-Box)\nExec=/usr/local/bin/agent-browser %%u\nIcon=firefox\nTerminal=false\nCategories=Network;WebBrowser;\nMimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\n' > /usr/share/applications/agent-firefox.desktop
 
 # 4e. GNOME Keyring per Claude Desktop e Rust + Cargo dal sito ufficiale (https://sh.rustup.rs) via curl
@@ -229,7 +229,7 @@ RUN set -eux; \
     printf 'pcm.!default {\n    type pulse\n    fallback "sysdefault"\n}\nctl.!default {\n    type pulse\n    fallback "sysdefault"\n}\n' > /etc/asound.conf; \
     rm -rf /var/lib/apt/lists/*
 
-LABEL agentbox.gui="8"
+LABEL agentbox.gui="9"
 
 # 5. Crea utente non-root "agent" con UID/GID corrispondenti all'utente host
 RUN (userdel -r ubuntu 2>/dev/null || true) && \
