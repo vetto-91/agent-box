@@ -1700,30 +1700,63 @@ case "${CMD}" in
             docker pull "${remote_img}"
             docker tag "${remote_img}" "agent-box-${svc}:local"
         done
-        # Se l'utente locale ha UID != 1000 (es. 1001), adatta istantaneamente le immagini scaricate senza ricompilare da zero
-        pulled_ui_uid="$(docker inspect -f '{{index .Config.Labels "agentbox.uid"}}' agent-box-ui:local 2>/dev/null || true)"
-        if [ -n "${pulled_ui_uid}" ] && [ "${pulled_ui_uid}" != "${PUID}" ]; then
+        # Se l'utente locale ha UID o GID != 1000 (es. 1001), adatta istantaneamente le immagini scaricate senza ricompilare da zero
+        remote_ui_img="${local_prefix}agent-box-ui:${local_tag}"
+        pulled_ui_uid="$(docker inspect -f '{{index .Config.Labels "agentbox.uid"}}' "${remote_ui_img}" 2>/dev/null || true)"
+        pulled_ui_gid="$(docker inspect -f '{{index .Config.Labels "agentbox.gid"}}' "${remote_ui_img}" 2>/dev/null || true)"
+        if [ "${pulled_ui_uid}" != "${PUID}" ] || [ "${pulled_ui_gid}" != "${PGID}" ]; then
             echo "[agent-box] Adattamento rapido agent-box-ui:local per UID=${PUID}, GID=${PGID}..."
-            docker build -q -t agent-box-ui:local - <<EOF >/dev/null
-FROM agent-box-ui:local
+            docker build --no-cache -t agent-box-ui:local - <<EOF
+FROM ${remote_ui_img}
 USER 0:0
-RUN groupmod -g ${PGID} -o snitch && usermod -u ${PUID} -g ${PGID} -o snitch && chown -R ${PUID}:${PGID} /run/opensnitch /home/snitch
+RUN set -eu; \
+    touch /etc/passwd /etc/group /etc/shadow /etc/gshadow; \
+    if grep -q '^snitch:' /etc/group; then \
+        awk -F: -v OFS=: -v g='${PGID}' '\$1 == "snitch" { \$3 = g } { print }' /etc/group > /etc/group.new && cat /etc/group.new > /etc/group && rm -f /etc/group.new; \
+    else \
+        groupadd -g '${PGID}' -o snitch; \
+    fi; \
+    if grep -q '^snitch:' /etc/passwd; then \
+        awk -F: -v OFS=: -v u='${PUID}' -v g='${PGID}' '\$1 == "snitch" { \$3 = u; \$4 = g } { print }' /etc/passwd > /etc/passwd.new && cat /etc/passwd.new > /etc/passwd && rm -f /etc/passwd.new; \
+    else \
+        useradd -m -u '${PUID}' -g '${PGID}' -o -s /bin/sh snitch; \
+    fi; \
+    mkdir -p /run/opensnitch /home/snitch/.config/opensnitch; \
+    chown -R '${PUID}:${PGID}' /run/opensnitch /home/snitch; \
+    test "\$(id -u snitch)" = '${PUID}' && test "\$(id -g snitch)" = '${PGID}'
 LABEL agentbox.uid="${PUID}" agentbox.gid="${PGID}"
 USER ${PUID}:${PGID}
 EOF
         fi
-        pulled_agent_uid="$(docker inspect -f '{{index .Config.Labels "agentbox.uid"}}' agent-box-agent:local 2>/dev/null || true)"
-        if [ -n "${pulled_agent_uid}" ] && [ "${pulled_agent_uid}" != "${PUID}" ]; then
+
+        remote_agent_img="${local_prefix}agent-box-agent:${local_tag}"
+        pulled_agent_uid="$(docker inspect -f '{{index .Config.Labels "agentbox.uid"}}' "${remote_agent_img}" 2>/dev/null || true)"
+        pulled_agent_gid="$(docker inspect -f '{{index .Config.Labels "agentbox.gid"}}' "${remote_agent_img}" 2>/dev/null || true)"
+        if [ "${pulled_agent_uid}" != "${PUID}" ] || [ "${pulled_agent_gid}" != "${PGID}" ]; then
             echo "[agent-box] Adattamento rapido agent-box-agent:local per UID=${PUID}, GID=${PGID}..."
-            docker build -q -t agent-box-agent:local - <<EOF >/dev/null
-FROM agent-box-agent:local
+            docker build --no-cache -t agent-box-agent:local - <<EOF
+FROM ${remote_agent_img}
 USER 0:0
-RUN groupmod -g ${PGID} -o agent && usermod -u ${PUID} -g ${PGID} -o agent && chown -R ${PUID}:${PGID} /workspace /home/agent
+RUN set -eu; \
+    touch /etc/passwd /etc/group /etc/shadow /etc/gshadow; \
+    if grep -q '^agent:' /etc/group; then \
+        awk -F: -v OFS=: -v g='${PGID}' '\$1 == "agent" { \$3 = g } { print }' /etc/group > /etc/group.new && cat /etc/group.new > /etc/group && rm -f /etc/group.new; \
+    else \
+        groupadd -g '${PGID}' -o agent; \
+    fi; \
+    if grep -q '^agent:' /etc/passwd; then \
+        awk -F: -v OFS=: -v u='${PUID}' -v g='${PGID}' '\$1 == "agent" { \$3 = u; \$4 = g } { print }' /etc/passwd > /etc/passwd.new && cat /etc/passwd.new > /etc/passwd && rm -f /etc/passwd.new; \
+    else \
+        useradd -m -u '${PUID}' -g '${PGID}' -o -s /bin/bash agent; \
+    fi; \
+    mkdir -p /workspace /home/agent/.npm-global /home/agent/.local/bin /home/agent/.cache; \
+    chown -R '${PUID}:${PGID}' /workspace /home/agent; \
+    test "\$(id -u agent)" = '${PUID}' && test "\$(id -g agent)" = '${PGID}'
 LABEL agentbox.uid="${PUID}" agentbox.gid="${PGID}"
 USER ${PUID}:${PGID}
 EOF
         fi
-        echo "[agent-box] Immagini pronte e taggate come agent-box-{ui,firewall,agent}:local (UID=${PUID})!"
+        echo "[agent-box] Immagini pronte e taggate come agent-box-{ui,firewall,agent}:local (UID=${PUID}, GID=${PGID})!"
         ;;
     build)
         require_docker_ready
